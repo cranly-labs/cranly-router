@@ -1360,8 +1360,6 @@ func TestAPIContracts(t *testing.T) {
 					"enable_claude_oauth_system_prompt_injection": true,
 					"claude_oauth_system_prompt": "",
 					"claude_oauth_system_prompt_blocks": "",
-					"enable_anthropic_cache_ttl_1h_injection": false,
-					"rewrite_message_cache_control": false,
 					"enable_client_dateline_normalization": true,
 					"antigravity_user_agent_version": "",
 					"openai_codex_user_agent": "",
@@ -1410,9 +1408,6 @@ func TestAPIContracts(t *testing.T) {
 								"default_threshold_7d": 0
 							},
 								"openai_allow_claude_code_codex_plugin": false,
-								"openai_fast_policy_settings": {
-									"rules": []
-								},
 								"ttft_mode": "first_output",
 								"responses_ws": {},
 								"responses_ws_effective": {
@@ -1739,8 +1734,6 @@ func TestAPIContracts(t *testing.T) {
 					"enable_claude_oauth_system_prompt_injection": true,
 					"claude_oauth_system_prompt": "",
 					"claude_oauth_system_prompt_blocks": "",
-					"enable_anthropic_cache_ttl_1h_injection": false,
-					"rewrite_message_cache_control": false,
 					"enable_client_dateline_normalization": true,
 					"antigravity_user_agent_version": "",
 					"openai_codex_user_agent": "",
@@ -1787,9 +1780,6 @@ func TestAPIContracts(t *testing.T) {
 								"default_threshold_7d": 0
 							},
 								"openai_allow_claude_code_codex_plugin": false,
-								"openai_fast_policy_settings": {
-									"rules": []
-								},
 								"ttft_mode": "first_output",
 								"responses_ws": {},
 								"responses_ws_effective": {

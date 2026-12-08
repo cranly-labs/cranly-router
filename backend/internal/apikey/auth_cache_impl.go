@@ -37,7 +37,7 @@ import (
 // KeyApiKeyAuthSnapshotVersion identifies the serialized fields accepted by
 // positive-cache reconstruction, requiring older snapshots to reload
 // authentication data.
-const KeyApiKeyAuthSnapshotVersion = 49
+const KeyApiKeyAuthSnapshotVersion = 51
 
 // KeyApiKeyAuthCacheConfig stores captured local, shared and negative cache
 // lifetime choices.
@@ -801,6 +801,11 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		OpenAIFastPolicy:                group.OpenAIFastPolicy,
 		OpenAIFastAllowedTiers:          slices.Clone(group.OpenAIFastAllowedTiers),
 		OpenAIFastDisallowedAction:      group.OpenAIFastDisallowedAction,
+		AnthropicFastPolicy:             group.AnthropicFastPolicy,
+		AnthropicContext1MPolicy:        group.AnthropicContext1MPolicy,
+		AnthropicCacheBreakpointPolicy:  group.AnthropicCacheBreakpointPolicy,
+		AnthropicCacheBreakpointMode:    group.AnthropicCacheBreakpointMode,
+		AnthropicCacheTTLPolicy:         group.AnthropicCacheTTLPolicy,
 		DefaultMappedModel:              group.DefaultMappedModel,
 		ModelsListConfig:                cloneModelsList(group.ModelsListConfig),
 		RPMLimit:                        group.RPMLimit,
@@ -847,6 +852,11 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		OpenAIFastPolicy:                snapshot.OpenAIFastPolicy,
 		OpenAIFastAllowedTiers:          slices.Clone(snapshot.OpenAIFastAllowedTiers),
 		OpenAIFastDisallowedAction:      snapshot.OpenAIFastDisallowedAction,
+		AnthropicFastPolicy:             snapshot.AnthropicFastPolicy,
+		AnthropicContext1MPolicy:        snapshot.AnthropicContext1MPolicy,
+		AnthropicCacheBreakpointPolicy:  snapshot.AnthropicCacheBreakpointPolicy,
+		AnthropicCacheBreakpointMode:    snapshot.AnthropicCacheBreakpointMode,
+		AnthropicCacheTTLPolicy:         snapshot.AnthropicCacheTTLPolicy,
 		DefaultMappedModel:              snapshot.DefaultMappedModel,
 		ModelsListConfig:                cloneModelsList(snapshot.ModelsListConfig),
 		RPMLimit:                        snapshot.RPMLimit,

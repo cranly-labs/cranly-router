@@ -5,7 +5,6 @@ import (
 
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	gatewaydto "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
@@ -251,8 +250,6 @@ type SystemSettings struct {
 	EnableClaudeOAuthSystemPromptInjection bool                                      `json:"enable_claude_oauth_system_prompt_injection"` // Claude OAuth system-block injection switch
 	ClaudeOAuthSystemPrompt                string                                    `json:"claude_oauth_system_prompt"`                  // source Claude OAuth extension prompt
 	ClaudeOAuthSystemPromptBlocks          string                                    `json:"claude_oauth_system_prompt_blocks"`           // configured Claude OAuth system-block JSON
-	EnableAnthropicCacheTTL1hInjection     bool                                      `json:"enable_anthropic_cache_ttl_1h_injection"`     // Anthropic one-hour cache TTL switch
-	RewriteMessageCacheControl             bool                                      `json:"rewrite_message_cache_control"`               // message cache-control rewriting switch
 	EnableClientDatelineNormalization      bool                                      `json:"enable_client_dateline_normalization"`        // Anthropic dateline normalization switch
 	AntigravityUserAgentVersion            string                                    `json:"antigravity_user_agent_version"`              // configured Antigravity user-agent version
 	OpenAICodexUserAgent                   string                                    `json:"openai_codex_user_agent"`                     // configured full Codex user-agent text
@@ -339,8 +336,6 @@ type SystemSettings struct {
 	SubscriptionExpiryNotifyEnabled bool                           `json:"subscription_expiry_notify_enabled"` // subscription expiry mail notification switch
 	ProviderQuotaNotifyEnabled      bool                           `json:"provider_quota_notify_enabled"`      // provider quota mail notification switch
 	ProviderQuotaNotifyEmails       []identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`       // provider quota mail recipient records
-
-	OpenAIFastPolicySettings *gatewaydto.OpenAIFastPolicySettings `json:"openai_fast_policy_settings,omitempty"` // OpenAI service-tier matching rule object
 
 	// ProviderSchedulingThresholds is filled by GetSettings from the Snapshot
 	// map and omitted when nil. The shared response builder leaves it unset,

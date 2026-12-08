@@ -51,8 +51,8 @@ RequestLogger
 | `/api/event_logging/batch` | 无 | 兼容 Claude Code 遥测的空接收端，固定返回成功 |
 | `/api/v1/auth/*` | 大多公开；账户管理子流程按路由要求 JWT 或短期状态 | `identity`：注册、登录、刷新、找回密码、OAuth、Passkey 登录和身份补全 |
 | `/api/v1/user/*`、`/keys`、`/team`、`/groups`、`/subscriptions`、`/redeem` 等 | 用户 JWT | `identity`、`team`、`apikey`、`billing`、`usage`：用户面板资源、团队、Key、用量和权益 |
-| `/api/v1/marketplace/models`、`/api/v1/marketplace/stats` | 无 | `routing`：公开模型分组和首页汇总 |
-| `/api/v1/marketplace/models/available` | 用户 JWT | `routing`：当前用户可用的公开分组（排除 `DisabledPublicGroups`）与获授权的专属分组，返回私有、不缓存响应 |
+| `/api/v1/marketplace/models`、`/api/v1/marketplace/stats`、`/api/v1/marketplace/groups/:group_id/models/metrics` | 无（运行指标附公开 IP 限流） | `routing`：公开模型分组、首页汇总与按需模型运行指标 |
+| `/api/v1/marketplace/models/available`、`/api/v1/marketplace/available/groups/:group_id/models/metrics` | 用户 JWT | `routing`：当前用户可用的公开分组（排除 `DisabledPublicGroups`）与获授权的专属分组目录及按需运行指标，返回私有、不缓存响应 |
 | `/api/v1/admin/plugins*`、`/api/v1/admin/plugin-catalog*`、`/api/v1/admin/plugin-indexes*` | 管理员（执行代码与来源变更另需 step-up） | `plugin`：安装、更新回滚、市场与索引来源，见[安装管理](plugin_contracts.md#administration) |
 | `/api/v1/plugins/*` | UI 描述需用户 JWT；静态资源公开；API 按 manifest 决定 | `plugin`：插件页面描述、版本化静态资源和非流式 HTTP 代理，见[插件契约](plugin_contracts.md#http_contributions) |
 | `/api/v1/admin/*` | 管理员 JWT 或受限管理密钥（部分操作另需 step-up） | 各领域管理入口：用户、分组、提供商、价格配置、设置、运维、备份、支付和安全管理 |
@@ -395,6 +395,9 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 | Key 的 `fallback_to_default_group_when_unavailable`（含 `false` 和 `null`） | `400` | `fallback_when_group_unavailable` |
 | 分组的 `platform`、`is_default` | `400` | `allowed_protocols` 等协议字段 |
 | `messages_dispatch_model_config` | `400` | `routing_policy.model_mapping` |
+| `GET`、`PUT /api/v1/admin/settings/beta-policy` | `404` | 分组 `anthropic_fast_policy` 与 `anthropic_context_1m_policy` |
+| 综合设置 `openai_fast_policy_settings` | 忽略（不保存、不返回） | 分组 `openai_fast_policy`、`openai_fast_allowed_tiers` 与 `openai_fast_disallowed_action` |
+| 价格配置 `flex_multiplier` | `400` | `ultrafast_multiplier` |
 | 综合设置 `grok_cross_client_model_map_enabled` | `400` | 分组或提供商手动配置的模型映射 |
 
 <a id="product_name_compatibility"></a>
@@ -414,5 +417,6 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 4. 确认响应格式为面板 envelope 还是 OpenAI、Anthropic、Google 协议格式，并验证流式开始后的错误路径。
 5. 同步更新后端路由接口测试、HTTP 与用例测试，以及前端 API 模块。
 6. 检查是否存在动态路由冲突，避免 wildcard 或子路径吞掉已移除或专用固定端点。
+7. 涉及 `/api/v1/admin/*` 接口、自定义 JSON 解码类型、动态配置 map 或管理响应 DTO 时，同步维护 `management_operations.go`、`JSONSchemaDefinition()`、`mcp/httpapi/redaction.go` 与前端 MCP 模块译名，并运行 `TestMCPCatalog*` 和 `TestMCPResponseDTOSensitiveKeysClassified`。
 
 相关文档：[上游提供商能力矩阵](upstream_provider_matrix.md)、[网关错误响应策略](gateway_error_policy.md)、[身份与租户](../domains/identity_and_tenancy.md)、[网关请求生命周期](../architecture/gateway_request_lifecycle.md)、[支付与权益](../domains/payments_and_entitlements.md)、[接口目录](index.md)。

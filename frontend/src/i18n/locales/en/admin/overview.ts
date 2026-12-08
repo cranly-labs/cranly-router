@@ -665,6 +665,19 @@ export default {
         'Show the maximum discount in the marketplace group header when a discount is available.',
       showRateMultiplier: 'Show multiplier tag',
       showRateMultiplierHint: 'Show the group multiplier in the marketplace group header.',
+      showRuntimeMetrics: 'Show model runtime metrics',
+      showRuntimeMetricsHint:
+        'Let visitors load on-demand performance charts for models in this group. Disabled by default; hides request counts.',
+      runtimeMetricTtft: 'Time to first token (TTFT)',
+      runtimeMetricTtftHint: 'Show streaming first-token latency trends and weighted average.',
+      runtimeMetricTps: 'Output speed (TPS)',
+      runtimeMetricTpsHint: 'Show streaming output token speed trends and average.',
+      runtimeMetricCacheHitRate: 'Cache hit rate',
+      runtimeMetricCacheHitRateHint:
+        'Show input-side cache hit percentage trends and token-weighted average.',
+      runtimeMetricAvgDuration: 'Average duration',
+      runtimeMetricAvgDurationHint:
+        'Show end-to-end average request duration for streaming, non-streaming, and media models.',
       providerSelection: 'Provider sources & filters',
       scheduling: 'Scheduling & sessions',
       fallbacks: 'Group fallbacks',
@@ -1039,7 +1052,7 @@ export default {
     modelPricing: {
       title: 'Per-model group pricing',
       description:
-        'Explicit prices or context intervals override shared pricing. Fast/Flex, Max, or time multipliers alone inherit shared prices, falling back to built-in prices. Group multipliers override the same shared price settings. Audio supports realtime, tts, and stt per-request tiers.',
+        'Explicit prices or context intervals override shared pricing. Fast/Ultrafast, Max, or time multipliers alone inherit shared prices, falling back to built-in prices. Group multipliers override the same shared price settings. Audio supports realtime, tts, and stt per-request tiers.',
       longContext: 'Enable long-context tier pricing',
       longContextHint:
         'Only controls built-in long-context tiers. Explicit group or shared configuration intervals always apply and never stack with built-in tiers.',
@@ -1131,10 +1144,10 @@ export default {
       force: 'Force Fast',
       forceUltrafast: 'Force Ultra Fast',
       forceOff: 'Force Fast / Ultra Fast off',
-      hint: 'Force off removes Fast and Ultra Fast and prevents API keys from re-enabling them. API keys may disable a group-forced tier. Global filter, block, and force rules take precedence.',
+      hint: 'Force off removes Fast and Ultra Fast and prevents API keys from re-enabling them. API keys may disable a group-forced tier.',
       allowedTiers: 'Allowed accelerated tiers',
       allowPriority: 'Allow Fast (priority)',
-      allowPriorityHint: 'Allow the OpenAI Fast tier without affecting Flex or standard mode.',
+      allowPriorityHint: 'Allow the OpenAI Fast tier without affecting standard mode.',
       allowUltrafast: 'Allow Ultra Fast (ultrafast)',
       allowUltrafastHint:
         'Allow the OpenAI Ultra Fast tier; when disabled, neither requests nor API keys in this group can select it.',
@@ -1144,6 +1157,40 @@ export default {
       actionBlock: 'Reject request (HTTP 403)',
       actionDowngrade: 'Downgrade to Fast',
       actionFilter: 'Strip tier (fall back to standard)',
+    },
+    anthropicPolicy: {
+      title: 'Anthropic Feature Policy',
+      fastPolicy: 'Fast Mode policy',
+      fastPolicyHint:
+        'Controls Claude Fast Mode requests in this group. Filter (default) removes Fast parameters and forwards in standard mode; Force Fast enables Fast Mode unless the API key forces it off.',
+      fastFollowRequest: 'Follow request',
+      fastForceFast: 'Force Fast',
+      fastFilter: 'Filter (default)',
+      fastBlock: 'Block (HTTP 400)',
+      context1mPolicy: '1M context policy',
+      context1mPolicyHint:
+        'Controls the Anthropic 1M context (context-1m) beta feature for this group. Pass (default) forwards the beta header as requested.',
+      context1mPass: 'Pass (default)',
+      context1mFilter: 'Filter (remove)',
+      context1mBlock: 'Block (HTTP 400)',
+      cacheBreakpointPolicy: 'Prompt cache breakpoints',
+      cacheBreakpointPolicyHint:
+        'Controls whether the gateway adds or rewrites Claude cache_control breakpoints. Converted requests only adds caching for OpenAI-to-Anthropic requests (including Responses and Chat Completions).',
+      cacheBreakpointPassthrough: 'Passthrough (default)',
+      cacheBreakpointConvertedOnly: 'Converted requests only',
+      cacheBreakpointInjectIfMissing: 'Inject if missing',
+      cacheBreakpointRewrite: 'Rewrite all breakpoints',
+      cacheBreakpointMode: 'Breakpoint placement mode',
+      cacheBreakpointModeHint:
+        'Explicit adds block-level breakpoints on tools, system, and messages (widest compatibility, including Bedrock and compatible relays). Top-level uses Anthropic automatic prompt caching and consumes 1 of the 4 breakpoint slots.',
+      cacheBreakpointModeExplicit: 'Explicit breakpoints (default)',
+      cacheBreakpointModeTopLevel: 'Top-level automatic cache',
+      cacheTTLPolicy: 'Cache TTL override',
+      cacheTTLPolicyHint:
+        'Overrides the lifetime of ephemeral Claude cache blocks and takes precedence over API key forced 1h cache. Billing follows the actual 5m/1h usage returned by upstream; add a pricing config if you want 1h writes billed at 5m rates.',
+      cacheTTLFollowRequest: 'Follow request (default)',
+      cacheTTL5m: 'Force 5m',
+      cacheTTL1h: 'Force 1h',
     },
     invalidRequestFallback: {
       title: 'Invalid Request Fallback Group',

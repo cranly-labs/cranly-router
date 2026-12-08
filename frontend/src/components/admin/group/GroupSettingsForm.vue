@@ -115,6 +115,29 @@
           :hint="t('admin.groups.settings.showRateMultiplierHint')"
           setting="show_marketplace_rate_multiplier"
         />
+        <SettingToggleRow
+          :id="`${idPrefix}-marketplace-runtime-metrics`"
+          v-model="showMarketplaceRuntimeMetrics"
+          :label="t('admin.groups.settings.showRuntimeMetrics')"
+          :hint="t('admin.groups.settings.showRuntimeMetricsHint')"
+          setting="show_marketplace_runtime_metrics"
+        />
+        <Collapse :open="showMarketplaceRuntimeMetrics">
+          <SettingsSubpanel>
+            <div class="space-y-4">
+              <SettingToggleRow
+                v-for="item in runtimeMetricOptions"
+                :key="item.key"
+                :id="`${idPrefix}-marketplace-runtime-metric-${item.key}`"
+                :model-value="isRuntimeMetricEnabled(item.key)"
+                :label="t(item.labelKey)"
+                :hint="t(item.hintKey)"
+                :setting="`marketplace_runtime_metric_${item.key}`"
+                @update:model-value="setRuntimeMetricEnabled(item.key, $event)"
+              />
+            </div>
+          </SettingsSubpanel>
+        </Collapse>
       </SettingsSection>
     </template>
 
@@ -512,6 +535,91 @@
           </div>
         </div>
       </SettingsSection>
+      <SettingsSection
+        :title="t('admin.groups.anthropicPolicy.title')"
+        :data-testid="`${mode}-anthropic-policy`"
+      >
+        <div class="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label :for="`${idPrefix}-anthropic-fast-policy`" class="input-label">
+              {{ t('admin.groups.anthropicPolicy.fastPolicy') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-anthropic-fast-policy`"
+              v-model="form.anthropic_fast_policy"
+              data-setting="anthropic_fast_policy"
+              :aria-label="t('admin.groups.anthropicPolicy.fastPolicy')"
+              :options="anthropicFastPolicyOptions"
+              :searchable="false"
+            />
+            <p class="input-hint">{{ t('admin.groups.anthropicPolicy.fastPolicyHint') }}</p>
+          </div>
+          <div>
+            <label :for="`${idPrefix}-anthropic-context-1m-policy`" class="input-label">
+              {{ t('admin.groups.anthropicPolicy.context1mPolicy') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-anthropic-context-1m-policy`"
+              v-model="form.anthropic_context_1m_policy"
+              data-setting="anthropic_context_1m_policy"
+              :aria-label="t('admin.groups.anthropicPolicy.context1mPolicy')"
+              :options="anthropicContext1MPolicyOptions"
+              :searchable="false"
+            />
+            <p class="input-hint">{{ t('admin.groups.anthropicPolicy.context1mPolicyHint') }}</p>
+          </div>
+          <div>
+            <label :for="`${idPrefix}-anthropic-cache-breakpoint-policy`" class="input-label">
+              {{ t('admin.groups.anthropicPolicy.cacheBreakpointPolicy') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-anthropic-cache-breakpoint-policy`"
+              v-model="form.anthropic_cache_breakpoint_policy"
+              data-setting="anthropic_cache_breakpoint_policy"
+              :aria-label="t('admin.groups.anthropicPolicy.cacheBreakpointPolicy')"
+              :options="anthropicCacheBreakpointPolicyOptions"
+              :searchable="false"
+            />
+            <p class="input-hint">
+              {{ t('admin.groups.anthropicPolicy.cacheBreakpointPolicyHint') }}
+            </p>
+          </div>
+          <div>
+            <label :for="`${idPrefix}-anthropic-cache-ttl-policy`" class="input-label">
+              {{ t('admin.groups.anthropicPolicy.cacheTTLPolicy') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-anthropic-cache-ttl-policy`"
+              v-model="form.anthropic_cache_ttl_policy"
+              data-setting="anthropic_cache_ttl_policy"
+              :aria-label="t('admin.groups.anthropicPolicy.cacheTTLPolicy')"
+              :options="anthropicCacheTTLPolicyOptions"
+              :searchable="false"
+            />
+            <p class="input-hint">{{ t('admin.groups.anthropicPolicy.cacheTTLPolicyHint') }}</p>
+          </div>
+        </div>
+        <Collapse :open="form.anthropic_cache_breakpoint_policy !== 'passthrough'" unmount-on-hide>
+          <SettingsSubpanel>
+            <div>
+              <label :for="`${idPrefix}-anthropic-cache-breakpoint-mode`" class="input-label">
+                {{ t('admin.groups.anthropicPolicy.cacheBreakpointMode') }}
+              </label>
+              <Select
+                :id="`${idPrefix}-anthropic-cache-breakpoint-mode`"
+                v-model="form.anthropic_cache_breakpoint_mode"
+                data-setting="anthropic_cache_breakpoint_mode"
+                :aria-label="t('admin.groups.anthropicPolicy.cacheBreakpointMode')"
+                :options="anthropicCacheBreakpointModeOptions"
+                :searchable="false"
+              />
+              <p class="input-hint">
+                {{ t('admin.groups.anthropicPolicy.cacheBreakpointModeHint') }}
+              </p>
+            </div>
+          </SettingsSubpanel>
+        </Collapse>
+      </SettingsSection>
       <SettingsSection :title="t('admin.groups.settings.reasoning')">
         <ReasoningEffortPolicyFields
           ref="reasoningRef"
@@ -533,12 +641,15 @@ import LocalizedFieldsEditor from '@/components/common/LocalizedFieldsEditor.vue
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
+import Collapse from '@/components/common/Collapse.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { defaultProviderBrandOptions } from '@/utils/providerBrand'
 import SettingsTabs from '@/components/common/settings/SettingsTabs.vue'
 import SettingsSection from '@/components/common/settings/SettingsSection.vue'
+import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
+import type { MarketplaceRuntimeMetricKey } from '@/api/marketplace.types'
 import GroupRoutingPolicyFields from './GroupRoutingPolicyFields.vue'
 import GroupModelRoutingFields from './GroupModelRoutingFields.vue'
 import GroupModelsListFields from './GroupModelsListFields.vue'
@@ -714,6 +825,92 @@ const showMarketplaceRateMultiplier = computed({
     }
   },
 })
+
+// runtimeMetricOptions lists the four opt-in quality metrics configurable per
+// group under routing_policy.features_config.marketplace_runtime_metrics.
+const runtimeMetricOptions: Array<{
+  key: MarketplaceRuntimeMetricKey
+  labelKey: string
+  hintKey: string
+}> = [
+  {
+    key: 'ttft',
+    labelKey: 'admin.groups.settings.runtimeMetricTtft',
+    hintKey: 'admin.groups.settings.runtimeMetricTtftHint',
+  },
+  {
+    key: 'tps',
+    labelKey: 'admin.groups.settings.runtimeMetricTps',
+    hintKey: 'admin.groups.settings.runtimeMetricTpsHint',
+  },
+  {
+    key: 'cache_hit_rate',
+    labelKey: 'admin.groups.settings.runtimeMetricCacheHitRate',
+    hintKey: 'admin.groups.settings.runtimeMetricCacheHitRateHint',
+  },
+  {
+    key: 'avg_duration',
+    labelKey: 'admin.groups.settings.runtimeMetricAvgDuration',
+    hintKey: 'admin.groups.settings.runtimeMetricAvgDurationHint',
+  },
+]
+
+// marketplaceRuntimeMetricsMap extracts a normalized boolean record from the
+// group's feature config. Unset or malformed values remain false by default so
+// runtime metrics stay opt-in per group.
+const marketplaceRuntimeMetricsMap = computed<Record<MarketplaceRuntimeMetricKey, boolean>>(() => {
+  const raw = form.value.routing_policy.features_config.marketplace_runtime_metrics
+  const record =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  return {
+    ttft: record.ttft === true,
+    tps: record.tps === true,
+    cache_hit_rate: record.cache_hit_rate === true,
+    avg_duration: record.avg_duration === true,
+  }
+})
+
+// writeMarketplaceRuntimeMetrics replaces the nested runtime-metrics map
+// immutably through the parent draft proxy.
+function writeMarketplaceRuntimeMetrics(next: Record<MarketplaceRuntimeMetricKey, boolean>) {
+  form.value.routing_policy = {
+    ...form.value.routing_policy,
+    features_config: {
+      ...form.value.routing_policy.features_config,
+      marketplace_runtime_metrics: next,
+    },
+  }
+}
+
+// showMarketplaceRuntimeMetrics reflects whether at least one runtime metric is
+// enabled for the group. Turning the master switch on enables all four metrics;
+// turning it off disables all four.
+const showMarketplaceRuntimeMetrics = computed({
+  get: () => Object.values(marketplaceRuntimeMetricsMap.value).some(Boolean),
+  set: (enabled: boolean) => {
+    writeMarketplaceRuntimeMetrics({
+      ttft: enabled,
+      tps: enabled,
+      cache_hit_rate: enabled,
+      avg_duration: enabled,
+    })
+  },
+})
+
+// isRuntimeMetricEnabled reports whether one metric key is currently enabled in
+// the group draft.
+function isRuntimeMetricEnabled(key: MarketplaceRuntimeMetricKey): boolean {
+  return marketplaceRuntimeMetricsMap.value[key]
+}
+
+// setRuntimeMetricEnabled updates one metric toggle while preserving the other
+// three choices in the group draft.
+function setRuntimeMetricEnabled(key: MarketplaceRuntimeMetricKey, enabled: boolean) {
+  writeMarketplaceRuntimeMetrics({
+    ...marketplaceRuntimeMetricsMap.value,
+    [key]: enabled,
+  })
+}
 // providerBrandOptions, statusOptions, schedulerOptions, fastOptions, and
 // fastDisallowedActionOptions supply the supported values shown by the general, scheduling, and
 // request policy controls.
@@ -748,6 +945,41 @@ const fastDisallowedActionOptions = computed(() => [
   { value: 'downgrade', label: t('admin.groups.openaiFast.actionDowngrade') },
   { value: 'block', label: t('admin.groups.openaiFast.actionBlock') },
   { value: 'filter', label: t('admin.groups.openaiFast.actionFilter') },
+])
+// anthropicFastPolicyOptions, anthropicContext1MPolicyOptions, and the three
+// anthropicCache* option lists provide localized choices for group-scoped Anthropic Fast Mode,
+// 1M context, and prompt-cache policies.
+const anthropicFastPolicyOptions = computed(() => [
+  { value: 'follow_request', label: t('admin.groups.anthropicPolicy.fastFollowRequest') },
+  { value: 'force_fast', label: t('admin.groups.anthropicPolicy.fastForceFast') },
+  { value: 'filter', label: t('admin.groups.anthropicPolicy.fastFilter') },
+  { value: 'block', label: t('admin.groups.anthropicPolicy.fastBlock') },
+])
+const anthropicContext1MPolicyOptions = computed(() => [
+  { value: 'pass', label: t('admin.groups.anthropicPolicy.context1mPass') },
+  { value: 'filter', label: t('admin.groups.anthropicPolicy.context1mFilter') },
+  { value: 'block', label: t('admin.groups.anthropicPolicy.context1mBlock') },
+])
+const anthropicCacheBreakpointPolicyOptions = computed(() => [
+  { value: 'passthrough', label: t('admin.groups.anthropicPolicy.cacheBreakpointPassthrough') },
+  {
+    value: 'converted_only',
+    label: t('admin.groups.anthropicPolicy.cacheBreakpointConvertedOnly'),
+  },
+  {
+    value: 'inject_if_missing',
+    label: t('admin.groups.anthropicPolicy.cacheBreakpointInjectIfMissing'),
+  },
+  { value: 'rewrite', label: t('admin.groups.anthropicPolicy.cacheBreakpointRewrite') },
+])
+const anthropicCacheBreakpointModeOptions = computed(() => [
+  { value: 'explicit', label: t('admin.groups.anthropicPolicy.cacheBreakpointModeExplicit') },
+  { value: 'top_level', label: t('admin.groups.anthropicPolicy.cacheBreakpointModeTopLevel') },
+])
+const anthropicCacheTTLPolicyOptions = computed(() => [
+  { value: 'follow_request', label: t('admin.groups.anthropicPolicy.cacheTTLFollowRequest') },
+  { value: '5m', label: t('admin.groups.anthropicPolicy.cacheTTL5m') },
+  { value: '1h', label: t('admin.groups.anthropicPolicy.cacheTTL1h') },
 ])
 // normalizedAllowedFastTiers, allowPriorityTier, allowUltrafastTier, priorityTierToggleDisabled,
 // ultrafastTierToggleDisabled, and fastDisallowedActionDisabled derive toggle values and disable
