@@ -74,8 +74,8 @@ export interface CreativeExportInput {
 
 /**
  * CreativeSelectionSettings stores the form values restored after catalog
- * loading. quality, background, and thinkingLevel use empty strings when
- * unsupported, allowing submission to omit those optional parameters.
+ * loading. quality, complexity, background, and thinkingLevel use empty strings
+ * when unsupported, allowing submission to omit those optional parameters.
  */
 interface CreativeSelectionSettings {
   outputFormat?: string // Submitted output format name.
@@ -84,6 +84,7 @@ interface CreativeSelectionSettings {
   frameDurationMS?: number // Submitted frame delay, milliseconds.
   customWidth?: number // Selected custom pixel width.
   customHeight?: number // Selected custom pixel height.
+  complexity?: string // Selected scene planning complexity option.
   style?: string // Selected image style option.
   inputFidelity?: string // Selected reference image fidelity level.
   optionKey: string // selected group-model key
@@ -174,6 +175,28 @@ export function creativeOptionKey(option: Pick<CreativeModelOption, 'group_id' |
 }
 
 /**
+ * outputFormatSupportsTransparentBackground reports whether a creative output
+ * format supports transparent backgrounds; JPEG and animated GIF require
+ * non-transparent backgrounds.
+ */
+export function outputFormatSupportsTransparentBackground(format: string): boolean {
+  const normalized = format.trim().toLowerCase()
+  return normalized !== 'jpeg' && normalized !== 'jpg' && normalized !== 'gif'
+}
+
+/**
+ * selectNonTransparentBackground chooses a format-compatible background from
+ * the model's advertised options when transparent output is unavailable. It
+ * prefers auto, falls back to the first non-transparent choice, and returns an
+ * empty string when no compatible option exists.
+ */
+function selectNonTransparentBackground(backgrounds: string[]): string {
+  return backgrounds.includes('auto')
+    ? 'auto'
+    : (backgrounds.find((b) => b !== 'transparent') ?? '')
+}
+
+/**
  * useCreativeStudio provides reactive generation controls, task history, and
  * browser-local output recovery for a mounted view. Call it during component
  * setup so watchers and registered cleanup follow the view lifecycle. The view
@@ -238,10 +261,11 @@ export function useCreativeStudio() {
     return option?.output_formats?.length ? option.output_formats : ['png']
   })
   /**
-   * quality, background, style, inputFidelity, and thinkingLevel are optional
-   * model parameters normalized to empty strings when unsupported.
+   * quality, complexity, background, style, inputFidelity, and thinkingLevel are
+   * optional model parameters normalized to empty strings when unsupported.
    */
   const quality = ref('medium')
+  const complexity = ref('')
   const background = ref('auto')
   const style = ref('')
   const inputFidelity = ref('')
@@ -419,8 +443,9 @@ export function useCreativeStudio() {
   )
 
   /**
-   * Operation, geometry, quality, style, fidelity, background, and thinking
-   * choices derive from the selected model; absent lists hide optional controls.
+   * Operation, geometry, quality, complexity, style, fidelity, background, and
+   * thinking choices derive from the selected model; absent lists hide optional
+   * controls.
    */
   const operationOptions = computed(() => selectedOption.value?.operations ?? [])
 
@@ -459,6 +484,8 @@ export function useCreativeStudio() {
 
   const qualityOptions = computed(() => selectedOption.value?.qualities ?? [])
 
+  const complexityOptions = computed(() => selectedOption.value?.complexities ?? [])
+
   const backgroundOptions = computed(() => selectedOption.value?.background_options ?? [])
 
   const styleOptions = computed(() => selectedOption.value?.styles ?? [])
@@ -476,6 +503,10 @@ export function useCreativeStudio() {
         selectedOption.value?.output_compression,
       ) &&
       (outputFormat.value === 'jpeg' || outputFormat.value === 'webp'),
+  )
+
+  const supportsTransparentBackground = computed(() =>
+    outputFormatSupportsTransparentBackground(outputFormat.value),
   )
 
   const thinkingLevelOptions = computed(() => selectedOption.value?.thinking_levels ?? [])
@@ -529,7 +560,7 @@ export function useCreativeStudio() {
     if (!selectedOption.value || busy.value) return false
     if (!operationOptions.value.includes(operation.value)) return false
     if (!outputFormatOptions.value.includes(outputFormat.value)) return false
-    if (outputFormat.value === 'jpeg' && background.value === 'transparent') return false
+    if (!supportsTransparentBackground.value && background.value === 'transparent') return false
     if (sizeMode.value === 'custom_dimensions' && !customDimensionValidation.value.valid) {
       return false
     }
@@ -619,6 +650,7 @@ export function useCreativeStudio() {
       frameCount.value = saved.frameCount ?? 9
       frameDurationMS.value = saved.frameDurationMS ?? 200
       if (typeof saved.quality === 'string') quality.value = saved.quality
+      if (typeof saved.complexity === 'string') complexity.value = saved.complexity
       if (typeof saved.background === 'string') background.value = saved.background
       if (typeof saved.style === 'string') style.value = saved.style
       if (typeof saved.inputFidelity === 'string') inputFidelity.value = saved.inputFidelity
@@ -641,8 +673,9 @@ export function useCreativeStudio() {
   /**
    * normalizeSelection repairs form values against the selected model's
    * advertised choices and geometry mode. Unsupported required options use
-   * preferred or first choices; unsupported optional groups become empty
-   * strings or null values omitted during submission.
+   * preferred or first choices, with complexity defaulting to high when
+   * supported; unsupported optional groups become empty strings or null values
+   * omitted during submission.
    */
   function normalizeSelection(): void {
     const option = selectedOption.value
@@ -723,16 +756,21 @@ export function useCreativeStudio() {
       quality.value = qualities.includes('medium') ? 'medium' : (qualities[0] ?? '')
     }
 
+    const complexities = option.complexities ?? []
+    if (complexities.length === 0) {
+      complexity.value = ''
+    } else if (!complexities.includes(complexity.value)) {
+      complexity.value = complexities.includes('high') ? 'high' : (complexities[0] ?? '')
+    }
+
     const backgrounds = backgroundOptions.value
     if (backgrounds.length === 0) {
       background.value = ''
     } else if (!backgrounds.includes(background.value)) {
       background.value = backgrounds.includes('auto') ? 'auto' : (backgrounds[0] ?? '')
     }
-    if (outputFormat.value === 'jpeg' && background.value === 'transparent') {
-      background.value = backgrounds.includes('auto')
-        ? 'auto'
-        : (backgrounds.find((b) => b !== 'transparent') ?? '')
+    if (!supportsTransparentBackground.value && background.value === 'transparent') {
+      background.value = selectNonTransparentBackground(backgrounds)
     }
 
     const styles = option.styles ?? []
@@ -831,6 +869,7 @@ export function useCreativeStudio() {
       frameCount: frameCount.value,
       frameDurationMS: frameDurationMS.value,
       quality: quality.value,
+      complexity: complexity.value,
       background: background.value,
       style: style.value,
       inputFidelity: inputFidelity.value,
@@ -909,16 +948,14 @@ export function useCreativeStudio() {
     }
   })
 
-  // Prevent incompatible JPEG + transparent background or stale compression values.
-  watch([outputFormat, supportsCompression], () => {
+  // Clear stale compression values and replace transparent backgrounds when
+  // switching to JPEG or animated GIF formats that forbid transparency.
+  watch([outputFormat, supportsCompression, supportsTransparentBackground], () => {
     if (!supportsCompression.value) {
       outputCompression.value = null
     }
-    if (outputFormat.value === 'jpeg' && background.value === 'transparent') {
-      const backgrounds = backgroundOptions.value
-      background.value = backgrounds.includes('auto')
-        ? 'auto'
-        : (backgrounds.find((b) => b !== 'transparent') ?? '')
+    if (!supportsTransparentBackground.value && background.value === 'transparent') {
+      background.value = selectNonTransparentBackground(backgroundOptions.value)
     }
   })
 
@@ -940,6 +977,7 @@ export function useCreativeStudio() {
       customWidth,
       customHeight,
       quality,
+      complexity,
       outputFormat,
       outputCompression,
       frameCount,
@@ -1118,6 +1156,7 @@ export function useCreativeStudio() {
     frameCount.value = params.frameCount ?? 9
     frameDurationMS.value = params.frameDurationMS ?? 200
     quality.value = params.quality
+    complexity.value = params.complexity ?? ''
     background.value = params.background
     style.value = params.style ?? ''
     inputFidelity.value = params.inputFidelity ?? ''
@@ -1152,6 +1191,14 @@ export function useCreativeStudio() {
       !outputFormatOptions.value.includes(outputFormat.value)
     ) {
       error.value = t('creative.error.operationNotSupported')
+      return false
+    }
+    if (!supportsTransparentBackground.value && background.value === 'transparent') {
+      error.value = t(
+        outputFormat.value.trim().toLowerCase() === 'gif'
+          ? 'creative.panel.gifOpaqueOnly'
+          : 'creative.panel.jpegOpaqueOnly',
+      )
       return false
     }
     if (Array.from(prompt.value).length > capabilities.value.max_prompt_chars) {
@@ -1245,6 +1292,9 @@ export function useCreativeStudio() {
       if (quality.value) {
         form.append('quality', quality.value)
       }
+      if (complexity.value) {
+        form.append('complexity', complexity.value)
+      }
       if (background.value) {
         form.append('background', background.value)
       }
@@ -1282,6 +1332,7 @@ export function useCreativeStudio() {
         frameCount: frameCount.value,
         frameDurationMS: frameDurationMS.value,
         quality: quality.value,
+        complexity: complexity.value,
         background: background.value,
         style: style.value,
         inputFidelity:
@@ -2008,9 +2059,11 @@ export function useCreativeStudio() {
     customSizeSpec,
     customDimensionValidation,
     quality,
+    complexity,
     outputFormat,
     outputCompression,
     supportsCompression,
+    supportsTransparentBackground,
     frameCount,
     frameDurationMS,
     outputFormatOptions,
@@ -2035,6 +2088,7 @@ export function useCreativeStudio() {
     imageSizeOptions,
     aspectRatioOptions,
     qualityOptions,
+    complexityOptions,
     backgroundOptions,
     thinkingLevelOptions,
     maxReferenceImages,

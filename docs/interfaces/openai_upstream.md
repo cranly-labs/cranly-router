@@ -67,7 +67,7 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 | Chat Completions | API Key 默认原生转发，分组策略强制时转 Responses；每次尝试重建协议状态 |
 | Anthropic Messages、Gemini GenerateContent | 转换为 OpenAI Responses 或 Chat 请求，再将事件、工具、thinking 与 usage 转回原客户端格式 |
 | Embeddings | 仅限启用了 `embeddings` 能力的 OpenAI 提供商 |
-| Images | 同步生成与编辑生命周期；批量图片归 Gemini/Vertex，见[批量图片作业](../domains/batch_image_jobs.md) |
+| Images | 同步生成与编辑生命周期 |
 | Realtime、Live、sideband、Alpha Search | 仅限 OpenAI 提供商，受分组开关、提供商类型与传输能力约束（Live 计费为零） |
 
 路由与透传要点：
@@ -134,7 +134,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 ### GPT Image 2.6 与 GIF
 
-- 模型与参数：`gpt-image-2.6-sunburst` 与 `gpt-image-2.6-flare` 开放 `xhigh` / `max` 质量档。GIF（`output_format=gif`）接受 `frame_count`（2 到 16，默认 9）和 `frame_duration_ms`（20 到 2000，默认 200，按 10ms 舍入）；显式 `null` 等价于省略。尺寸为 `auto` 或两边均为 16 倍数的正整数。
+- 模型与参数：`gpt-image-2.6*` 开放 `complexity`（`low` / `medium` / `high`，省略或显式 `null` 时按上游默认 `high` 处理，无独立费用加价），在 Images 端点、OAuth Images 转 Responses 及 Responses `image_generation` 工具（含顶层图片模型归一化，目标路线明确 `complexities=[]` 时自动剥离）同步生效。`gpt-image-2.6-sunburst` 与 `gpt-image-2.6-flare` 另开放 `xhigh` / `max` 质量档。GIF（`output_format=gif`）接受 `frame_count`（2 到 16，默认 9）和 `frame_duration_ms`（20 到 2000，默认 200，按 10ms 舍入），显式 `null` 等价于省略。尺寸为 `auto` 或两边均为 16 倍数的正整数。
 - 资格开关：`extra.images_gif_enabled` 默认开启，显式 `false` 关闭；配置为仅流式的 API Key Images 端点不接收 GIF。GIF 请求不接受 `stream=true`、`partial_images`、mask 或 `output_compression`。OAuth 经 Responses 图片工具发送动画参数，不产出中间预览帧。
 - 校验与计费：HTTP、SSE 和 WS 均按完整 GIF 容器字节解析真实 MIME、尺寸与帧数（允许返回帧数超出 2 到 16），容器损坏或无帧时按结果失败处理且不重提生图。所有项同尺寸时同步顶层 `size`，不一致时移除顶层 `size`。图片按帧计费与文件/帧记录规则见[共享模型价卡与计费设置](../domains/routing_and_billing.md#group_model_pricing)。
 

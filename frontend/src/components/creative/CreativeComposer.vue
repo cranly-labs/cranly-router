@@ -423,7 +423,7 @@
                     type="button"
                     class="param-chip disabled:cursor-not-allowed disabled:opacity-45"
                     :class="studio.background.value === bg && 'param-chip-active'"
-                    :disabled="studio.outputFormat.value === 'jpeg' && bg === 'transparent'"
+                    :disabled="!studio.supportsTransparentBackground.value && bg === 'transparent'"
                     @click="studio.background.value = bg"
                   >
                     <Icon
@@ -438,12 +438,16 @@
                 </div>
                 <p
                   v-if="
-                    studio.outputFormat.value === 'jpeg' &&
+                    !studio.supportsTransparentBackground.value &&
                     studio.backgroundOptions.value.includes('transparent')
                   "
                   class="mt-1.5 text-xs text-gray-400 dark:text-dark-400"
                 >
-                  {{ t('creative.panel.jpegOpaqueOnly') }}
+                  {{
+                    studio.outputFormat.value === 'gif'
+                      ? t('creative.panel.gifOpaqueOnly')
+                      : t('creative.panel.jpegOpaqueOnly')
+                  }}
                 </p>
               </div>
               <template v-for="group in trailingParamGroups" :key="group.key">
@@ -1170,6 +1174,12 @@ const QUALITY_OPTION_ICONS: Record<string, IconName> = {
   max: 'crown',
 }
 
+const COMPLEXITY_OPTION_ICONS: Record<string, IconName> = {
+  low: 'bolt',
+  medium: 'layers',
+  high: 'cpu',
+}
+
 const STYLE_OPTION_ICONS: Record<string, IconName> = {
   vivid: 'creative',
   natural: 'sun',
@@ -1237,8 +1247,8 @@ const leadingParamGroups = computed<ParamGroup[]>(() => {
 })
 
 /**
- * trailingParamGroups supplies supported quality, style, reference fidelity,
- * and thinking choices and omits empty choice lists.
+ * trailingParamGroups supplies supported quality, complexity, style, reference
+ * fidelity, and thinking choices and omits empty choice lists.
  */
 const trailingParamGroups = computed<ParamGroup[]>(() => {
   const groups: ParamGroup[] = [
@@ -1253,6 +1263,19 @@ const trailingParamGroups = computed<ParamGroup[]>(() => {
       })),
       select: (value) => {
         studio.quality.value = value
+      },
+    },
+    {
+      key: 'complexity',
+      label: t('creative.panel.complexity'),
+      value: studio.complexity.value,
+      options: studio.complexityOptions.value.map((option) => ({
+        value: option,
+        label: t(`creative.complexities.${option}`, option),
+        icon: COMPLEXITY_OPTION_ICONS[option.trim().toLowerCase()] ?? 'sliders',
+      })),
+      select: (value) => {
+        studio.complexity.value = value
       },
     },
     {
