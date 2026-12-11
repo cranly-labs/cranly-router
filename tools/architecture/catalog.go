@@ -61,7 +61,7 @@ github.com/testcontainers/testcontainers-go/modules/redis modernc.org/sqlite`},
 github.com/hashicorp/go-plugin github.com/hashicorp/go-plugin/runner github.com/hashicorp/go-hclog
 google.golang.org/grpc/... google.golang.org/protobuf/... google.golang.org/genproto/googleapis/rpc/...
 github.com/shirou/gopsutil/v4/process golang.org/x/time/rate
-golang.org/x/crypto/bcrypt github.com/ory/fosite github.com/ory/fosite/compose
+golang.org/x/crypto/bcrypt
 github.com/alibabacloud-go/captcha-20230305/client
 github.com/alibabacloud-go/darabonba-openapi/v2/utils github.com/alibabacloud-go/tea/dara
 github.com/alibabacloud-go/tea/tea github.com/aws/aws-sdk-go-v2/aws
@@ -123,7 +123,7 @@ internal/promotion internal/protocol internal/routing internal/routing/accessvie
 internal/routing/capability internal/scheduler/policy internal/site`, Tests: ""},
 		"internal/provider": {Production: `internal/server/adminapi internal/modelcatalog ent/... internal/provider/... internal/billing internal/egress internal/egress/httpapi/dto
 internal/egress/provider internal/idempotency internal/idempotency/httpapi internal/identity/contact internal/identity/httpapi/authctx
-internal/infra/httpclient/... internal/infra/postgres/... internal/infra/redis/...
+internal/infra/httpclient/... internal/infra/postgres/...
 internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
 internal/protocol/convert internal/protocol/gemini internal/protocol/google internal/protocol/grok
 internal/protocol/ir internal/protocol/openai internal/protocol/qoder internal/protocol/sse
@@ -532,7 +532,6 @@ internal/provider/rediscache internal/provider/transfer internal/provider/usagev
 internal/billing/rediscache internal/billing/testkit`,
 		"internal/creative": `internal/creative/httpapi internal/creative/postgres internal/creative/provider
 internal/creative/rediscache`,
-		"internal/gateway/media": "internal/gateway/media/provider",
 		"internal/identity": `internal/identity/authconfig internal/identity/contact internal/identity/httpapi
 internal/identity/postgres internal/identity/provider internal/identity/rediscache
 internal/identity/testkit`,
