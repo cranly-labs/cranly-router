@@ -95,7 +95,10 @@
 - 操作配色与原生表单控件：主操作用 `.btn-primary`，普通编辑、查询和筛选用 `primary-*`；状态提示、业务分类和第三方品牌用各自配色。radio 与 range 全局 `accent-color` 用 `primary-600`。
 - 焦点指示：全站控件不画外圈光晕（`ring`），规则由 `focusIndication.spec.ts` 锁定。
   1. `.btn`、`Toggle` 与下拉触发器（`.input-trigger`）只在 `:focus-visible` 时显示 2px 实线 outline（offset 2px，浅色 `primary-600`、深色 `primary-500`，不参与过渡）。鼠标点击不出外环，按钮按下不缩放，鼠标反馈只靠悬停底色或边框。
-  2. 文本输入框（`.input`）聚焦时只加深边框（浅色 `black/30`、深色 `dark-400`）。该样式挂在 `:focus-visible` 上，文本框任何聚焦都会命中，按钮形态的触发器只在键盘聚焦时命中。标签输入外壳用 `focus-within` 套同一组边框色。
+  2. 文本框（`.input`）用 `:focus-visible`，筛选框、验证码格和组合输入外壳（`.input-frame`）用 `:focus-within`。两者共用 `duration-fast` 过渡，优先级从高到低为校验、聚焦、可编辑时悬停、默认。
+     - 组合输入只在外壳显示一圈边框。标签、可搜索的分组列表、协议地址前缀和支付回调路径与输入区共用该边框。
+     - 浅色：默认 `black/8`，悬停 `black/15`，聚焦 `black/[0.22]`。模型标签和协议地址外壳保留默认的 `primary-900/10` 描边。
+     - 深色：默认 `dark-600`，悬停 `dark-500`，聚焦 `dark-400/80`。
   3. 下拉展开态（`Select`、`DateRangePicker`、`DateTimePicker`、`ProxySelector`）保持悬停边框（浅色 `black/20`、深色 `dark-500`），靠箭头翻转和面板表明展开。
   4. 校验态用 `.input-error`（自带深色和聚焦变体），调用处不加 `focus:ring*` 或 offset 底色类。
 - 复选框：保持原生 `<input type="checkbox">`，由 `style.css` 统一样式（浅色填充 `primary-700`，深色填充 `primary-600`，白色勾选路径描边 1.75，`--motion-fast` 缩放透明过渡，半选显横线）；系统强制配色时回退浏览器原生外观。
@@ -252,7 +255,8 @@
 | 1. 主表面 | `--surface-base` | `bg-surface` | `#FFFFFF` | `#0F0F10` | 同级容器与控件统一底色：卡片、表格（`thead`、`tbody`、固定列、分页栏）、`.input`、`.btn-secondary`、下拉/日期/筛选触发器、端点条、全局搜索入口、弹窗、`.dropdown`、`.action-menu`、`.kbd`、未选复选框、浅色 `.sidebar`、浅色 `.site-header`、`.canvas-island`（`/85`） |
 | 2. 静态弱底 | `--surface-subtle` | `bg-surface-subtle` | `#FAFAFA` | `#131315` | 卡片或弹窗内的嵌套子卡与轻度嵌套区域（模型广场模型卡、运维 KPI 与系统状态子卡、`SettingsSubpanel`、贴边弹窗侧栏、展开行、`.segmented`/`.tabs` 轨道、引用块、代码块、禁用输入框、细边框中性 chip） |
 | 3. 悬停反馈 | `--surface-hover` | `hover:bg-surface-hover` | `#F4F4F5` | `#17171A` | 全部中性交互悬停态（表格行、可排序表头、次级/幽灵按钮、菜单项、侧栏链接、分页按钮） |
-| 4. 强中性填充 | `--surface-strong` | `bg-surface-strong` | `#E4E4E7` | `#27272A` | 骨架屏 `.skeleton`、进度条轨道 `.progress`、深色分段选中滑块、弱底容器内部按钮的悬停态、无边框深色中性徽章 |
+| 4. 强中性填充 | `--surface-strong` | `bg-surface-strong` | `#E4E4E7` | `#27272A` | 骨架屏 `.skeleton`、进度条轨道 `.progress`、深色分段选中滑块、弱底容器内部按钮的悬停态 |
+| 中性徽章与图标底色 | `--surface-badge` | `bg-surface-badge` | 引用 `--surface-hover` | 引用 `--surface-strong` | 灰色标签（含 `.badge-gray`）、计数、状态标记和菜单或卡片内的灰色图标底。文字、边框与彩色状态分别由组件指定 |
 | 反色浮层 | `--surface-inverse` | `bg-surface-inverse` | `#18181B` | `#0F0F10` | 深色提示与浮条：`.tooltip-panel`、`.tooltip-caret`、`SettingsSaveBar`、`.code-block` |
 | 表格选中行 | `--surface-selected` | `bg-surface-selected` | `#F5FBFF` | `#0E1F23` | `DataTable` 选中行及其固定列不透明底色，避免横向滚动时固定列透底 |
 
@@ -284,7 +288,7 @@
 
 | 边线档位 | 透明度 | 用途 |
 | --- | --- | --- |
-| `dark-400` | 18% | 控件焦点与激活边框 |
+| `dark-400` | 18% | 激活边框，文本输入的焦点用法见[控件尺寸](#控件尺寸) |
 | `dark-500` | 8.5% | 控件 hover、较强边线 |
 | `dark-600` | 4.5% | 卡片、输入框、弹层默认边框 |
 | `dark-700` | 3.5% | 表格内分隔线、嵌套子卡细边线 |
