@@ -26,7 +26,7 @@ func GroupFromEnt(g *dbent.Group) *routing.Group {
 		return nil
 	}
 	routingPolicy := routing.DecodeGroupRoutingPolicy(g.RoutingPolicy)
-	return &routing.Group{
+	out := &routing.Group{
 		Localization:                    g.Localization,
 		ID:                              g.ID,
 		Name:                            g.Name,
@@ -78,6 +78,8 @@ func GroupFromEnt(g *dbent.Group) *routing.Group {
 		CreatedAt:                       g.CreatedAt,
 		UpdatedAt:                       g.UpdatedAt,
 	}
+	out.SetOpenAIPersistentEnabled(g.OpenaiPersistentEnabled)
+	return out
 }
 
 // derefString returns stored text or an empty string for SQL null. Group
