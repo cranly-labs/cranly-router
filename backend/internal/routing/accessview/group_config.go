@@ -147,6 +147,9 @@ type GroupConfig struct {
 	// separately.
 	RPMLimit int
 
+	// OpenAIPersistentDisabled keeps zero-value groups permissive while allowing
+	// administrators to block persistent reasoning independently of the fixed effort ceiling.
+	OpenAIPersistentDisabled bool
 	// MaxReasoningEffort caps ranked effort after request mappings. Empty means no
 	// ceiling; the execution consumer checks the selected provider's supported
 	// effort values.
@@ -233,4 +236,20 @@ func (g *GroupConfig) AllowsClaudeCodeClient(detected protocol.ClaudeCodeClientT
 		return true
 	}
 	return protocol.AllowsClaudeCodeClient(g.ClaudeCodeOnly, g.ClaudeCodeAllowedClients, detected)
+}
+
+// AllowsOpenAIPersistent reports whether this group permits OpenAI Responses
+// persistent reasoning. Nil and zero-value groups return true so fixtures stay
+// permissive unless persistent mode has been disabled.
+func (g *GroupConfig) AllowsOpenAIPersistent() bool {
+	return g == nil || !g.OpenAIPersistentDisabled
+}
+
+// SetOpenAIPersistentEnabled updates the group's OpenAI Responses persistent
+// reasoning permission from positive database or API configuration values.
+func (g *GroupConfig) SetOpenAIPersistentEnabled(enabled bool) {
+	if g == nil {
+		return
+	}
+	g.OpenAIPersistentDisabled = !enabled
 }

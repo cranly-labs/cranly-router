@@ -86,7 +86,7 @@
 - 普通 Key 必须绑定分组（历史未绑定 Key 保留凭据但新调用需先选分组）；系统无自动默认分组，也无不经分组的调度路径；未加入任何分组的提供商不参加调度。
 - 分组可为「客户端受限」「无效请求」「分组不可用」配置回退目标，Key 的 `fallback_when_group_unavailable` 使用管理员配置的不可用回退分组（未配置则结束请求）。每次换组重验用户、团队、复合 Key、订阅范围、模型和协议权限并检测循环，跨平台回退须在新分组上重验授权。
 - 提供商模型范围由非空 `model_whitelist` 限定（支持末尾通配符和单独 `*`）；字段缺失或为空时允许目录未知型号（默认目录对应平台和认证类型，映射可增加自定义名）。`model_mapping` 与 `effort_model_mapping` 共同执行单跳改写，最终型号仍须满足原生协议、端点、认证和媒体资格。统一目录只提供候选、属性和价格，不作为模型权限依据；模型前缀不代表提供商平台，协议透传也不代表支持所有模型。
-- <a id="provider_effort_model_mapping"></a>提供商组合映射（`Credentials["effort_model_mapping"]`，`sourceModel -> canonicalEffort -> targetModel`）：当请求显式携带 `output_config.effort`、`reasoning.effort`、`reasoning_effort` 或 Gemini `thinkingLevel`（规范化为 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）时，先在对应档位表内按精确键与最长末尾 `*` 前缀单跳匹配，未命中或无 effort 时回退到普通 `model_mapping`；命中后与普通映射一样进入 `model_whitelist`、协议能力、模型冷却键、计费与 `model_mapping_chain`。开启 `Credentials["effort_model_mapping_strip_effort"]` 且本次命中组合映射时，出站请求体移除对应 wire effort 字段，同时在 Usage Log 保留原始与生效档位。
+- <a id="provider_effort_model_mapping"></a>提供商组合映射（`Credentials["effort_model_mapping"]`，`sourceModel -> canonicalEffort -> targetModel`）：当请求显式携带 `output_config.effort`、`reasoning.effort`、`reasoning_effort` 或 Gemini `thinkingLevel`（规范化为 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）时，先在对应档位表内按精确键与最长末尾 `*` 前缀单跳匹配，未命中或无 effort 时回退到普通 `model_mapping`；命中后与普通映射一样进入 `model_whitelist`、协议能力、模型冷却键、计费与 `model_mapping_chain`。开启 `Credentials["effort_model_mapping_strip_effort"]` 且本次命中组合映射时，出站请求体移除对应 wire effort 字段，同时在 Usage Log 保留原始与生效档位。[Responses 的配置更新](../interfaces/openai_upstream.md#responses_native_features)只剥离本轮生效位置的 effort。其余字段、根部固定档位和更早的历史保留，剥离后只剩类型的更新项一并移除。
 - OpenAI 兼容 Messages 请求在响应尚未提交给客户端前，若提供商错误命中管理员配置的临时不可调度规则，即使该状态码通常不触发换号也会提升为 failover；命中模型范围规则时先写入模型级临时排除再换号。请求内容或 Grok 内容策略拒绝走各自处理，不进入此路径。
 
 ### Fast、推理档位与提供商观测
@@ -162,8 +162,8 @@ Fast 与服务档位结算：
 计费模式分派、媒体与图片缓存：
 
 - 结算按价卡声明的计费模式分派，与模型名无关。`image` 按尺寸档位（`512`/`1K`/`2K`/`4K`/`8K`，自定义像素尺寸在 `1K`..`4K` 按最长边 `max(width, height)` 折算，超 `4K` 像素面积上限归入 `8K`，未配 `512` 时回退 `1K` 或价卡默认单价）查价；`per_request` 依次匹配非空标签 -> 无标签的总输入上下文区间 -> 显式默认按次价（尺寸标签不参与上下文匹配），全未命中返回缺价（数值默认 0 不代表免费）。
-- 普通网关按模式乘数结算：静态图片 × 张数、GIF × 帧数、视频 × 总输出秒数、按次 × 输出数、token × 实际用量。创作台与网关对齐，按 `PricingConfig` 的 `token` 价卡 -> `image` 价卡 -> 无上下文依赖的 `per_request` 价卡 -> 目录按张价 -> 目录 token 价确定计费模式：`token` 模式按模型基准上界预占并在上游完成后按实测 6 桶多模态 token 捕获（中转上游成功出图但漏报全零 token 时回退确定性基准估算并记告警）；已提交任务按提交快照结算。
-- GIF 用 `image_count` 记文件数、`image_frame_count` 记完整 GIF 字节解析的计费帧数（按次价卡仍按文件数，token 价卡按上游 token 用量结算且预占阶段按请求帧数缩放图像输出 token 估算）。创作台在结果事务内持久化实际帧数与实测 token 用量，恢复结算不依赖可下载字节；静态历史行新字段为 0，旧指纹兼容。
+- 普通网关按模式乘数结算：静态图片 × 张数、GIF × 帧数、视频 × 总输出秒数、按次 × 输出数、token × 实际用量。创作台按生效价卡解析计费方式，按提交快照预占资金。模型限制、预估与上游用量缺失时的结算见[创作台计费](creative_studio.md#生图-token-预估与用量来源)。
+- GIF 用 `image_count` 记文件数、`image_frame_count` 记完整 GIF 字节解析的计费帧数（按次价卡仍按文件数，token 价卡按上游 token 用量结算且预占阶段按请求帧数缩放图像输出 token 估算）。创作台在结果事务内持久化实际帧数、结算 token 用量及来源，恢复结算不依赖可下载字节；静态历史行新字段为 0，旧指纹兼容。
 - 图片缓存输入是聚合缓存命中的子集，仅上游明确返回图片缓存细分时单独定价。用户结算和提供商统计先从图片输入中扣除这部分，再按[图片输入单价](../interfaces/model_catalog_and_marketplace.md#媒体单价与特例规则)计算未缓存部分。流式非终态上报的正值图片缓存计数与其他 token 桶一并保留以防终态缺失 usage；管理员设置的聚合缓存单价同时覆盖图片缓存子集。
 
 ### 兼容协议的计费候选
@@ -278,8 +278,9 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 执行范围与估算规则：
 
 1. 检查时机：紧随[缺价处理](#missing_model_pricing)之后执行，覆盖统一文本入口（`/v1/responses`、`/v1/chat/completions`、`/v1/messages`）、Gemini `generateContent` / `streamGenerateContent` 与 Responses WebSocket 每轮；换号重试按新定价重估并覆盖同一 `request_id` 的预占条目。
-2. 轻量估算：单遍扫描原始 JSON 字节，跳过 `data:` 或长度达到 2048 字节的内联 Base64 载荷（每段折算 1000 input token），正文按 `ASCII/4 + 非ASCII/2` 折算。若模型具备正缓存读价格，按 70% 缓存读和 30% 新输入折算。输出 token 取声明上限与 `1024` 的较小值。
-3. 费用分配：共享计价器按单位倍率估算基础费用，再乘以 `chat_cost_guard_estimate_multiplier`。单次上限按首选资金来源的倍率判断。预占按下表分配，实际扣费以[用量结算](#usage_settlement)为准。
+2. 轻量估算：单遍扫描原始 JSON 字节，跳过 `data:` 或长度达到 2048 字节的内联 Base64 载荷（普通媒体每段折算 1000 input token，音频见下文），正文按 `ASCII/4 + 非ASCII/2` 折算。若模型具备正缓存读价格，按 70% 缓存读和 30% 新输入折算。输出 token 取声明上限与 `1024` 的较小值。
+3. [内联音频与客户端视频音轨](../interfaces/openai_upstream.md#responses_native_features)按可读时长预估。费用预占每秒 20 个输入 token，本地上下文估算每秒 10 个。函数和自定义工具的结构化结果逐段处理，内联音频只按音频估算，旁边的文字仍参与文本计数。只查看样本数和有限的容器元数据，无法估算时每段按 1000 token 回退并记录原因。最终按上游实际用量和现有价卡结算，不额外叠加音频倍率或视频读取费。持续推理不触发 Max 倍率。
+4. 费用分配：共享计价器按单位倍率估算基础费用，再乘以 `chat_cost_guard_estimate_multiplier`。单次上限按首选资金来源的倍率判断。预占按下表分配，实际扣费以[用量结算](#usage_settlement)为准。
 
 | Key 结算模式 | 预占顺序 |
 | --- | --- |
