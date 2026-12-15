@@ -960,14 +960,19 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			UpstreamResponseServiceTier: responseModelObserver.ServiceTier(),
 			UpstreamResponseModel:       responseModelObserver.Model(),
 			ServiceTier:                 gatewayhttp.ResolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, requeststate.ExtractOpenAIServiceTierFromBody(body)),
-			ReasoningEffort:             gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ResponsesEffort(body, codex), body, mappedModel),
-			RequestedReasoningEffort:    requeststate.RequestedResponsesEffort(body, codex),
-			Stream:                      reqStream,
-			OpenAIWSMode:                true,
-			UpstreamTerminalEvent:       upstreamTerminalEvent,
-			ResponseHeaders:             upstream.CloneHeader(resp.Header),
-			Duration:                    time.Since(turnStart),
-			Timings:                     performance.Clone(),
+			ReasoningEffort: gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(
+				requeststate.ResponsesEffort(body, codex),
+				body,
+				gatewayprovider.ExecutionModelResolution(ctx, provider, mappedModel, nil),
+				mappedModel,
+			),
+			RequestedReasoningEffort: requeststate.RequestedResponsesEffort(body, codex),
+			Stream:                   reqStream,
+			OpenAIWSMode:             true,
+			UpstreamTerminalEvent:    upstreamTerminalEvent,
+			ResponseHeaders:          upstream.CloneHeader(resp.Header),
+			Duration:                 time.Since(turnStart),
+			Timings:                  performance.Clone(),
 		}
 		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
 			result.SetWSReplayInput(replayInput, true)
@@ -1218,10 +1223,8 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			} else if !requestScopedError {
 				defaultFailover = s.shouldFailoverOpenAIWSError(provider, policyStatus, upstreamMessage)
 				semanticHeaders := resp.Header
-				// Semantic 429 retains handshake quota headers only for Spark OAuth-like
-				// providers; other models receive no unrelated handshake quota in health handling.
 				if policyStatus == http.StatusTooManyRequests {
-					semanticHeaders = gatewayprovider.OpenAISemantic429Headers(provider, mappedModel, semanticHeaders)
+					semanticHeaders = nil
 				}
 				decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, policyStatus, semanticHeaders, upstreamMessage, false, mappedModel)
 			}

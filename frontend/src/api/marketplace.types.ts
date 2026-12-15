@@ -112,6 +112,8 @@ export interface MarketplaceModelPricing {
   // Request-time token price modifiers; the unit prices above represent the unmodified 1x
   // amounts.
   time_pricing?: MarketplaceTimePricing // Time-based token pricing.
+  image_prices_by_quality?: Record<string, Record<string, number>> // Output rate by quality and size.
+  input_price_per_image?: number // USD per submitted source image.
   image_price_1k?: number // Image price 1k.
   image_price_2k?: number // Image price 2k.
   image_price_4k?: number // Image price 4k.
@@ -126,6 +128,7 @@ export interface MarketplaceModel {
   // Protocol attributes reuse those resolved routes for each client protocol.
   protocol_attributes?: Partial<Record<ProtocolID, ModelAttributePresentation>> // Capabilities by client protocol.
   id: string // Record string identifier.
+  author?: string // Optional verified canonical model author identifier.
   display_name: string // Human-readable display name.
   pricing: MarketplaceModelPricing // Public model prices.
   // input_modalities and output_modalities come from pricing metadata. When either

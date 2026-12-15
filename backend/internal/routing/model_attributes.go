@@ -168,11 +168,14 @@ type EffectiveModelAttributes = modelcatalog.Presentation
 // resolvedModelAttributes retains localized values shared by overall and protocol
 // summaries within one group profile and catalogue publication.
 type resolvedModelAttributes struct {
+	serviceTiers map[modelrules.TargetKey]*[]string // declared tiers by complete route
+
 	// values and byProtocol refer to the same resolved attribute values. Consumers
 	// aggregate them into detached presentations before returning data to callers.
 	values             []modelcatalog.Attributes                           // all distinct route attributes
 	byProtocol         map[capability.ProtocolID][]modelcatalog.Attributes // values grouped by client protocol
 	videoReadProtocols []capability.ProtocolID                             // sorted client protocols advertising video_read
+	author             string                                              // unanimous verified canonical author ID
 	searchTerms        []string                                            // translated model search texts
 	resolution         *locale.Resolution                                  // resolved display name language
 }
@@ -454,6 +457,8 @@ func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config 
 	resolved := resolvedModelAttributes{byProtocol: map[capability.ProtocolID][]modelcatalog.Attributes{}}
 	var searchTerms []string
 	var resolution *locale.Resolution
+	author := ""
+	authorConflict := false
 	seen := make(map[modelrules.TargetKey]bool)
 	for _, target := range routes {
 		key := target.Key()
@@ -470,7 +475,21 @@ func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config 
 			entry = s.resolve(view, config, target, candidates)
 			resolvedTargets[attributeKey] = entry
 		}
+		if entry.CanonicalAuthor != "" && !authorConflict {
+			if author == "" {
+				author = entry.CanonicalAuthor
+			} else if author != entry.CanonicalAuthor {
+				author = ""
+				authorConflict = true
+			}
+		}
 		base := entry.Attributes
+		if base.ServiceTiers != nil && target.ServiceID() == "openai" {
+			if resolved.serviceTiers == nil {
+				resolved.serviceTiers = make(map[modelrules.TargetKey]*[]string)
+			}
+			resolved.serviceTiers[key] = base.ServiceTiers
+		}
 		if base.DisplayNameLocalization != nil {
 			searchTerms = append(searchTerms, locale.SearchTexts(base.DisplayNameLocalization.Content, func(text string) []string { return []string{text} })...)
 			value, actual := base.DisplayNameLocalization.Resolve(language)
@@ -490,6 +509,7 @@ func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config 
 		}
 	}
 	slices.Sort(resolved.videoReadProtocols)
+	resolved.author = author
 	resolved.searchTerms = searchTerms
 	resolved.resolution = resolution
 	return resolved
