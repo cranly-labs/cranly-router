@@ -273,7 +273,7 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 }
 
 // basicCandidateEligibilityReason retains the basic scheduler's ordinary
-// checks. A Chat tool observation also needs the group, runtime and parent
+// checks. A Chat tool observation also needs the group and runtime
 // gates that the basic scheduler normally evaluates after this callback.
 func (s *Compatible) basicCandidateEligibilityReason(ctx context.Context, value *gatewayadapter.ExecutionProvider, platform, model string, compact bool, required provider.OpenAIEndpointCapability) string {
 	reason := s.candidateEligibilityReason(ctx, value, platform, model, compact, required)
@@ -283,11 +283,6 @@ func (s *Compatible) basicCandidateEligibilityReason(ctx context.Context, value 
 	state, _ := ctx.Value(candidatePolicyKey{}).(candidatePolicy)
 	if !s.openAIProviderPassesPrivacyRequirement(ctx, state.groupID, value) {
 		return "privacy_not_set"
-	}
-	if !s.shadowProtocolsAllowed(ctx, value) || !provider.ParentHealthyForShadow(gatewayadapter.ExecutionRecord(value), func(id int64) *provider.Record {
-		return gatewayadapter.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-	}) {
-		return "shadow_parent_unhealthy"
 	}
 	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, value, model) {
 		return "runtime_blocked"
@@ -386,10 +381,9 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 		explicit = gatewayadapter.GroupResponsesExplicitToolPolicy(gatewayadapter.ResponsesPolicyGroup(ctx, group), explicit)
 		protocol := target.Route.Protocol()
 		// Grok and non-Responses converters remove hosted image tools. Provider or
-		// group stripping and model execution rules likewise remove the declared operation.
+		// group stripping likewise removes the declared operation.
 		retained := target.Record.Platform != capability.PlatformGrok && (protocol == "" || protocol == capability.ProtocolOpenAIResponses || protocol == capability.ProtocolResponsesWebSocket)
-		disabled := resolution.Rules.ImageGenerationTool != nil && !*resolution.Rules.ImageGenerationTool
-		if retained && explicit != provider.CodexImagePolicyStrip && !disabled {
+		if retained && explicit != provider.CodexImagePolicyStrip {
 			models := tools.Models
 			// Managed HTTP conversion moves an image-only main model into the first
 			// unspecified tool before applying the hosted default to any remaining tools.
@@ -401,9 +395,13 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 			if err == nil {
 				for _, gifModel := range tools.GIFModels {
 					if gifModel == "" {
-						gifModel = "gpt-image-2"
 						if source == capability.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") {
 							gifModel = model
+						} else {
+							gifModel, err = gatewayadapter.DefaultImageToolModel(ctx, target)
+							if err != nil {
+								break
+							}
 						}
 					}
 					gifResolution, resolveErr := gatewayadapter.ResolveModelAttributes(ctx, target, gifModel, nil)

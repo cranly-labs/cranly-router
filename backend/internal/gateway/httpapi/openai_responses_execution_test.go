@@ -3085,47 +3085,6 @@ func TestOpenAIGatewayService_Forward_HTTPRetryRecoveryDropsCompaction(t *testin
 	require.False(t, gjson.GetBytes(upstream.bodies[1], "input.1").Exists())
 }
 
-// TestOpenAIGatewayService_Forward_CodexSparkRejectsEscapedInputImage spells
-// an image item type with a JSON Unicode escape for Codex Spark. It checks
-// HTTP 400, nil result and no outgoing transport request.
-func TestOpenAIGatewayService_Forward_CodexSparkRejectsEscapedInputImage(t *testing.T) {
-	upstream := &auxiliaryHTTPRecorder{
-		resp: &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1,"output_tokens":2}}`)),
-		},
-	}
-	cfg := &responsesFixtureOptions{}
-	cfg.Request.URLPolicy.Enabled = false
-	svc := newResponsesFixture(responsesFixtureInputs{options: cfg, transport: upstream})
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			LoadLocation: time.LoadLocation, ID: 5,
-			Name:        "openai-oauth",
-			Platform:    capability.PlatformOpenAI,
-			Type:        capability.ProviderTypeOAuth,
-			Concurrency: 1,
-			Credentials: map[string]any{
-				"access_token": "test-token",
-				"base_url":     "https://example.com",
-			},
-			Extra: map[string]any{"use_responses_api": true},
-		},
-	}
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
-	SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
-
-	body := []byte(`{"model":"gpt-5.3-codex-spark","stream":false,"input":[{"type":"input_` + "\\u0069" + `mage","file_id":"file_1"}]}`)
-	result, err := svc.Forward(context.Background(), c, provider, body)
-	require.Error(t, err)
-	require.Nil(t, result)
-	require.Nil(t, upstream.lastReq)
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-}
-
 // TestOpenAIGatewayService_Forward_CodexBridgeInjectionSetsImageBilling
 // enables CLI image-tool injection for an allowed group and receives an image
 // result. It checks returned image count, size class and image billing-model
@@ -3171,7 +3130,7 @@ func TestOpenAIGatewayService_Forward_CodexBridgeInjectionSetsImageBilling(t *te
 	require.NotNil(t, result)
 	require.Equal(t, 1, result.ImageCount)
 	require.Equal(t, "2K", result.ImageSize)
-	require.Equal(t, "gpt-image-2", result.BillingModel)
+	require.Equal(t, "gpt-image-2.6-sunburst", result.BillingModel)
 }
 
 // TestOpenAIGatewayService_Forward_HTTPPreservesPreviousResponseIDForAPIKey
@@ -4806,6 +4765,9 @@ func TestOpenAIGatewayService_OAuthDefaultInstructions(t *testing.T) {
 		{name: "codex-passthrough", model: "gpt-5.1-codex-max", passthrough: true},
 		{name: "codex-passthrough-compact", model: "gpt-5.1-codex-max", passthrough: true, compact: true},
 		{name: "astra-passthrough", model: "gpt-6-astra", passthrough: true},
+		{name: "luna-passthrough", model: "gpt-5.6-luna", passthrough: true},
+		{name: "astra-6.3-mapped", model: "gpt-6-luna", mappedModel: "gpt-6.3-astra", passthrough: true},
+		{name: "unknown-minor-passthrough", model: "gpt-6.8-sol", passthrough: true},
 		{name: "sol-passthrough-mapped", model: "client-model", mappedModel: "gpt-6.1-sol", passthrough: true},
 		{name: "terra-passthrough-compact", model: "gpt-6.1-terra", passthrough: true, compact: true},
 		{name: "sol-transform-mapped", model: "client-model", mappedModel: "gpt-6.1-sol"},

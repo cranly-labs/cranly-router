@@ -124,7 +124,8 @@ type GroupCapacity struct {
 // administrator settings include internal provider selection and scheduling
 // information.
 type AdminGroup[A any] struct {
-	Localization            routing.GroupLocalization `json:"localization"` // editable localized group content
+	DefaultImageModel       string                    `json:"default_image_model"` // Empty inherits the default image model.
+	Localization            routing.GroupLocalization `json:"localization"`        // editable localized group content
 	Group                                             // user-visible shared group fields
 	OpenAIPersistentEnabled bool                      `json:"openai_persistent_enabled"` // independent persistent reasoning permission
 	// ForceOpenAIFast mirrors the legacy forced-priority setting. The effective
