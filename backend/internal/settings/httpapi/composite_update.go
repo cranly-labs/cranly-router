@@ -18,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 
-	"github.com/TokenFlux/TokenRouter/internal/audit"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
@@ -116,15 +115,9 @@ func firstNonEmpty(values ...string) string {
 
 // ensureActorTotpForStepUp checks the current actor before enabling step-up
 // for sensitive operations. The mounting route supplies administrator authorization; this
-// helper rejects management API keys, absent identity, unavailable user reads,
+// helper rejects absent identity, unavailable user reads,
 // and an actor without TOTP, writing the failure response and returning false.
 func (h *Handler) ensureActorTotpForStepUp(c *gin.Context) bool {
-	if c.GetString("auth_method") == audit.AuditAuthMethodAdminAPIKey {
-		httpx.ErrorWithDetails(c, http.StatusForbidden,
-			"Admin API key cannot enable step-up verification; use an admin session with TOTP enabled",
-			"STEP_UP_ADMIN_API_KEY_FORBIDDEN", nil)
-		return false
-	}
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {
 		httpx.ErrorWithDetails(c, http.StatusForbidden,
@@ -1494,6 +1487,8 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		USDExchangeRate:                      float64ValueOrDefault(req.USDExchangeRate, previousSettings.USDExchangeRate),
 		MarketplaceAvailabilityWindowDays:    intValueOrDefault(req.MarketplaceAvailabilityWindowDays, previousSettings.MarketplaceAvailabilityWindowDays),
 		MarketplaceAvailabilityBucketMinutes: intValueOrDefault(req.MarketplaceAvailabilityBucketMinutes, previousSettings.MarketplaceAvailabilityBucketMinutes),
+		MarketplaceMetricsMinSamples:         intValueOrDefault(req.MarketplaceMetricsMinSamples, previousSettings.MarketplaceMetricsMinSamples),
+		MarketplaceMetricsMinInputTokens:     intValueOrDefault(req.MarketplaceMetricsMinInputTokens, previousSettings.MarketplaceMetricsMinInputTokens),
 		GrokDefaultTextModel: func() string {
 			if req.GrokDefaultTextModel != nil {
 				return strings.TrimSpace(*req.GrokDefaultTextModel)

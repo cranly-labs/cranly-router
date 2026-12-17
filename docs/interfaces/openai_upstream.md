@@ -155,7 +155,7 @@ OpenAI API Key 的图片生成与编辑分别由 `credentials.images_generations
 - [图片容量](configuration.md#image_response_limits)：正文、事件和转换结果均有界，超限或确定性解码失败不重提生图。未提交响应时返回 JSON 502，已提交 SSE 时以单个错误事件结束。
 - JSON 转 SSE：先校验完整文档与非空 `data[]`，URL 项自动安全下载补齐 `b64_json`（不依赖 `images_url_to_b64_json`），总 usage 随末张图发出后发送 `data: [DONE]`。
 - SSE 转 JSON：汇总去重完成图片；客户端要求 `url` 而仅获 Base64 时返回 data URL。
-- 计数与错误处理：HTTP 200 含 `error`、空结果或完成张数不足均判失败；完成事件按实际图片内容去重计数（忽略预览帧），缺 `output_tokens_details` 时输出 token 归为图片输出。已输出内容或心跳后遇错时下发 `error` 事件且不发 `[DONE]`，保留已观测图片与用量且不重提生图。
+- 计数与错误处理：原生 Images 的 JSON 与 SSE 均要求完成张数达到请求值。HTTP 200 含 `error`、空结果或少图均判失败，少图只按已观察到的输出结算；完成事件按实际图片内容去重计数（忽略预览帧），缺 `output_tokens_details` 时输出 token 归为图片输出。已输出内容或心跳后遇错时下发 `error` 事件且不发 `[DONE]`，保留已观测图片与用量且不重提生图。
 
 ### URL 回填与安全下载
 
@@ -208,11 +208,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 ### 推理档位上限
 
-分组可配置 `max_reasoning_effort` 与超限动作 `max_reasoning_effort_over_limit`（默认 `downgrade`，可选 `deny`）：
-
-- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort`、Messages `output_config.effort` 或 Gemini `thinkingConfig.thinkingLevel`；跨协议转换补齐的默认 `medium` 不受影响。
-- 先执行分组模型范围映射，再按 `minimal < low < medium < high < xhigh < max` 比较（`none` 仅可用于映射，不参与上限排序）。
-- `downgrade` 将超限值压到上限；`deny` 在 HTTP 返回 403 `permission_error`，Messages 返回 `forbidden_error`，Responses WS 以 policy-violation 关闭。
+[分组固定推理档位](../domains/routing_and_billing.md#group_reasoning_effort)在选商前执行。Codex 的配置更新只处理当前生效的显式档位，保留根部缓存前缀与历史更新。WS 转 HTTP 桥在续轮切换提供商时，从客户端原始请求和补全的历史恢复当前档位，再按这一轮的模型和档位选商，避免再次映射已处理的值。持续推理按本平台的[独立开关](#responses_native_features)校验。
 
 ## 远程压缩协议
 
@@ -269,8 +265,8 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - TTFT 统计：HTTP/SSE、Chat/Messages/Gemini 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
 - 默认 `instructions` 按提供商映射和 Compact 覆盖后的最终型号选择。Compact 重试换模型时只替换网关补入的指令，保留客户端原文。匹配时忽略供应商路径前缀，识别有效日期、推理档位和 `-openai-compact` 后缀，出站模型 ID、计费与能力查询仍用完整名称。
 - GPT-6 与 5.6 提示词匹配：GPT-6.3 Astra、6.2 Astra/Sol、6.1 Sol/Terra 和 6 Astra/Sol/Luna 各自读专属模板（`gpt-6` 用初代 Astra）；GPT-5.6 Sol/Terra/Luna 共用模板。
-- 旧型号与未知回退：旧版 Codex 型号优先用 Codex 基础指令，GPT-5.1、GPT-5.2 用对应模板；未知型号或空模板回退 GPT-5.5。
-- OAuth 透传对 Codex 型号、上述 GPT-5.6 与 GPT-6 型号、兼容别名 `gpt-6-terra` 和其他数字小版本 `gpt-6.x` 校验指令。省略时可自动补齐，非空字符串原样保留，空白或非字符串在本地拒绝。新小版本沿用校验规则，只有明确登记的型号才使用专属模板。
+- [模型清单](model_catalog_and_marketplace.md#codex_model_catalog)、上游转发和连接测试共用一份型号表。规范化后精确匹配，已登记的旧版 Codex 型号共用编码模板，GPT-5.1、5.2、5.5 各有模板。未知型号或空模板使用中性编码指令，名称包含 `codex` 不代表已登记。
+- OAuth 透传是否校验指令由同表独立声明。已登记的 Codex、GPT-5.6 与 GPT-6 型号（含无模板的 `gpt-6-terra`）及尚未登记的数字小版本 `gpt-6.x` 要求校验。省略时可自动补齐，非空字符串原样保留，空白或非字符串在本地拒绝。
 - Responses Lite 识别：仅凭请求头 `X-OpenAI-Internal-Codex-Responses-Lite: true` 或 WS `client_metadata` 识别，强制 `parallel_tool_calls=false`。
 - Responses Lite OAuth 调整：OAuth 另设 `reasoning.context=all_turns`、将私有 namespace 工具移入 `input.additional_tools`，`input` 含 developer 指令时可省顶层 `instructions`。
 - 跨协议预检计数回退：`count_tokens` / `:countTokens` 调 Responses `input_tokens` 遇非官方地址、缺 scope、`404` 或代理 HTML `403` 时回退本地估算且不标错提供商。

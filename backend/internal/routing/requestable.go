@@ -28,20 +28,42 @@ import (
 // identity; conflicting final names are marked ambiguous so display callers can
 // report unknown pricing rather than choose a provider arbitrarily.
 
+// CatalogueModel retains the wire identity and any provider effort branches
+// that reach it. An unrestricted provider leaves Scope nil.
+type CatalogueModel struct {
+	ID    string                // final upstream model
+	Scope *CatalogueEffortScope // optional routing constraints
+}
+
+// CatalogueEffortScope separates the ordinary route from effort-specific
+// overrides. Overrides includes blocked branches so their efforts cannot
+// silently reselect the ordinary model after eligibility filtering.
+type CatalogueEffortScope struct {
+	Overrides []string // all matching effort rules
+	Matched   []string // permitted overrides selecting this target
+	Ordinary  bool     // target also reachable without an override
+	Strip     bool     // matched overrides consume the effort before encoding
+}
+
+// RequestableRoute binds a qualified target to its own provider branches.
+// Two providers can expose the same target under different effort rules.
+type RequestableRoute struct {
+	Target  modelrules.Target     // final credential, protocol and model identity
+	Efforts *CatalogueEffortScope // nil when all effort choices reach this target
+}
+
 // RequestableModel records an eligible client identity, its execution routes,
 // and its public pricing identity.
 type RequestableModel struct {
-	// AttributeTargets retains service, authentication, endpoint, and
-	// client/upstream protocol identity for attribute resolution. Compact adapters
-	// can select a different final model from UpstreamModels.
-	AttributeTargets []modelrules.Target
-	UpstreamModels   []string                // eligible final upstream names
-	Protocols        []capability.ProtocolID // supported client entry protocols
+	Routes         []RequestableRoute      `json:"-"` // routes surviving static admission
+	UpstreamModels []string                // eligible final upstream names
+	Protocols      []capability.ProtocolID // supported client entry protocols
 	// NativeProtocols contains a client protocol when every provider contributing
 	// that protocol executes it directly. A converted contributing route removes
 	// that marker while Protocols still includes the entry.
-	NativeProtocols []capability.ProtocolID
-	ID              string // client request model identity
+	NativeProtocols  []capability.ProtocolID
+	ID               string // client request model identity
+	GroupMappedModel string `json:"-"` // effort policy scope, before provider mapping
 	// PricingModel follows the group's billing source. Upstream billing leaves it
 	// empty when eligible final names disagree, with PricingAmbiguous recording
 	// that display decision.
@@ -83,10 +105,10 @@ type CatalogueRules interface {
 	// authentication rules while the resolver separately applies group
 	// restrictions and protocols.
 	Supports(context.Context, string) bool
-	// UpstreamModels returns eligible final upstream names for a group-mapped
-	// input under prepared provider rules. The resolver applies any upstream-stage
-	// group restriction to each returned name before retaining routes.
-	UpstreamModels(context.Context, string) []string
+	// AttributeTarget supplies the mapped identity used for protocol-specific metadata.
+	AttributeTarget(requested, model string, source, target capability.ProtocolID) modelrules.Target
+	// UpstreamVariants preserves branch constraints for route projection.
+	UpstreamVariants(context.Context, string) []CatalogueModel
 }
 
 // CatalogueProvider combines copied candidate fields with prepared rules for a
@@ -97,9 +119,12 @@ type CatalogueProvider struct {
 	// GroupIDs and ProviderGroupIDs retain the provider's two membership forms for
 	// catalogue readers and prefetch filtering. Resolver methods assume supplied
 	// providers have already been scoped by their caller.
-	GroupIDs         []int64 // direct provider membership identifiers
-	ProviderGroupIDs []int64 // relationship-derived membership identifiers
-	Passthrough      bool    // provider passthrough mode hint
+	GroupIDs         []int64                          // direct provider membership identifiers
+	ProviderGroupIDs []int64                          // relationship-derived membership identifiers
+	OAuth            bool                             // OAuth or setup-token credentials
+	PrivacySet       bool                             // platform-specific privacy setting
+	Clients          capability.ClaudeCodeRestriction // provider client restrictions
+	Passthrough      bool                             // provider passthrough mode hint
 	// Rules is the required prepared model-rule implementation for this provider.
 	// Its adapter can retain the original record, so callers keep that
 	// configuration stable while querying it.
@@ -133,7 +158,7 @@ type RequestableResolver struct {
 // provider within a prepared catalogue query.
 type preparedProviderProtocols struct {
 	// excluded marks providers rejected before candidate-model inspection by
-	// group OAuth-only admission or an empty protocol intersection.
+	// account requirements or an empty client/protocol intersection.
 	excluded bool
 	routes   []catalogueRoute // protocol choices prior to model capability checks
 }
@@ -158,6 +183,39 @@ type requestableQuery struct {
 	billingSource  string                      // chosen public billing stage
 	candidates     []string                    // finite ordered concrete identities
 	result         RequestableModelsResult     // initial query restriction evidence
+}
+
+// Select reports whether the target serves this effort and the effort seen
+// by its encoder. An empty effort selects the ordinary route.
+func (s *CatalogueEffortScope) Select(effort string) (string, bool) {
+	if s == nil {
+		return effort, true
+	}
+	if !slices.Contains(s.Overrides, effort) {
+		return effort, s.Ordinary
+	}
+	if !slices.Contains(s.Matched, effort) {
+		return "", false
+	}
+	if s.Strip {
+		return "", true
+	}
+	return effort, true
+}
+
+// reachable excludes override-only targets that group policy can never
+// select. Ordinary requests bypass policy when no effort was supplied.
+func (s *CatalogueEffortScope) reachable(policy ReasoningEffortPolicy, model string) bool {
+	if s == nil || s.Ordinary {
+		return true
+	}
+	for _, requested := range protocol.AllReasoningEfforts() {
+		effort, err := policy.Resolve(model, requested)
+		if err == nil && slices.Contains(s.Matched, effort) {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveWithProviders returns the eligible catalogue from finite configured
@@ -321,24 +379,24 @@ func (s *RequestableResolver) prepareWithPolicy(
 	return query
 }
 
-// prepareProviderProtocols precomputes OAuth-only admission and protocol route
+// prepareProviderProtocols precomputes account admission and protocol route
 // mappings once per provider when ModelProtocols is nil so candidate-model
 // iteration avoids repeated protocol resolution and map allocations.
 func prepareProviderProtocols(providers []CatalogueProvider, policy *GroupPolicyView) []preparedProviderProtocols {
 	routes := make([]preparedProviderProtocols, len(providers))
-	if policy == nil || policy.AllowedProtocols == nil {
+	if policy == nil {
 		return routes
 	}
 	for i := range providers {
 		provider := &providers[i]
-		if policy.RequireOAuthOnly && provider.Type == capability.ProviderTypeAPIKey {
+		if policy.Accounts.Rejection(provider.OAuth, provider.PrivacySet) != "" {
 			routes[i].excluded = true
 			continue
 		}
-		if provider.ModelProtocols != nil {
+		if policy.AllowedProtocols == nil || provider.ModelProtocols != nil {
 			continue
 		}
-		routes[i].routes = catalogueRoutes(provider.Protocols(), policy)
+		routes[i].routes = catalogueRoutes(provider.Protocols(), policy, provider.Clients)
 		routes[i].excluded = len(routes[i].routes) == 0
 	}
 	return routes
@@ -347,9 +405,12 @@ func prepareProviderProtocols(providers []CatalogueProvider, policy *GroupPolicy
 // catalogueRoutes enumerates possible routes before final model resolution.
 // Native GenerateContent serves every intent through the same protocol. A
 // hosted OAuth image tool shares the text route's Responses wire identity.
-func catalogueRoutes(provider capability.ProviderProtocols, policy *GroupPolicyView) []catalogueRoute {
+func catalogueRoutes(provider capability.ProviderProtocols, policy *GroupPolicyView, clients capability.ClaudeCodeRestriction) []catalogueRoute {
 	var routes []catalogueRoute
 	for _, source := range policy.AllowedProtocols {
+		if !policy.Clients.Intersects(clients, source) {
+			continue
+		}
 		target, ok := capability.ResolveRoute(provider, source, policy.ProtocolFallbacks)
 		if ok {
 			routes = append(routes, catalogueRoute{source: source, target: target})
@@ -523,7 +584,7 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 	}
 
 	upstreamModels := make([]string, 0, len(providers))
-	var attributeTargets []modelrules.Target
+	var admitted []RequestableRoute
 	var protocols []capability.ProtocolID
 	// Each client entry combines all contributing provider routes. One converted
 	// route clears its native marker so display consumers do not infer universal
@@ -538,13 +599,17 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 		if !provider.Rules.Supports(ctx, groupMappedModel) {
 			continue
 		}
-		for _, upstreamModel := range provider.Rules.UpstreamModels(ctx, groupMappedModel) {
+		for _, variant := range provider.Rules.UpstreamVariants(ctx, groupMappedModel) {
+			if policy != nil && !variant.Scope.reachable(policy.EffortPolicy, groupMappedModel) {
+				continue
+			}
+			upstreamModel := variant.ID
 			if policy != nil && policy.RestrictModels && policy.RestrictionSource() == BillingModelSourceUpstream && policy.IsModelRestricted(upstreamModel) {
 				continue
 			}
 			routes := prepared.routes
 			if policy != nil && policy.AllowedProtocols != nil && provider.ModelProtocols != nil {
-				routes = catalogueRoutes(provider.ProtocolsForModel(upstreamModel), policy)
+				routes = catalogueRoutes(provider.ProtocolsForModel(upstreamModel), policy, provider.Clients)
 				if len(routes) == 0 {
 					continue
 				}
@@ -555,15 +620,9 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 			contributed := false
 			for _, route := range routes {
 				source := route.source
-				target := modelrules.Target{Platform: provider.Platform, ProviderType: provider.Type, Model: upstreamModel, ClientProtocol: string(source), UpstreamProtocol: string(route.target)}
-				if aware, ok := provider.Rules.(interface {
-					// AttributeTarget supplies the full mapped route used for capability lookup.
-					AttributeTarget(string, string, capability.ProtocolID, capability.ProtocolID) modelrules.Target
-				}); ok {
-					target = aware.AttributeTarget(groupMappedModel, upstreamModel, source, route.target)
-				}
+				target := provider.Rules.AttributeTarget(groupMappedModel, upstreamModel, source, route.target)
 				if !q.preview {
-					resolution, err := q.attributes.Resolve(ctx, q.groupID, target)
+					resolution, err := q.attributes.readRoute(ctx, q.groupID, target, target.Key())
 					if err != nil {
 						q.err = err
 						return RequestableModel{}, false
@@ -572,7 +631,7 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 						continue
 					}
 				}
-				attributeTargets = append(attributeTargets, target)
+				admitted = append(admitted, RequestableRoute{Target: target, Efforts: variant.Scope})
 				contributed = true
 				if source == "" {
 					continue
@@ -601,7 +660,14 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 		}
 	}
 	slices.Sort(upstreamModels)
-	resolved := RequestableModel{ID: requestedModel, Protocols: protocols, NativeProtocols: nativeProtocols, UpstreamModels: slices.Compact(upstreamModels), AttributeTargets: attributeTargets}
+	resolved := RequestableModel{
+		ID:               requestedModel,
+		GroupMappedModel: groupMappedModel,
+		Protocols:        protocols,
+		NativeProtocols:  nativeProtocols,
+		UpstreamModels:   slices.Compact(upstreamModels),
+		Routes:           admitted,
+	}
 	switch billingSource {
 	case BillingModelSourceRequested:
 		resolved.PricingModel = requestedModel

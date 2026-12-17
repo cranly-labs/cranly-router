@@ -18,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/audit"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/bstats"
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -466,7 +465,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 287, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 289, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -1935,20 +1934,6 @@ func TestUpdateSettingsEnableStepUpRejectsWithoutSession(t *testing.T) {
 	require.NotEqual(t, "true", repo.values[identity.SettingKeyStepUpEnabled])
 }
 
-// TestUpdateSettingsEnableStepUpRejectsAdminAPIKey requests step-up enablement
-// using an administrator API-Key marker. It checks Forbidden with the dedicated
-// admin-key rejection reason before the settings transition is accepted.
-func TestUpdateSettingsEnableStepUpRejectsAdminAPIKey(t *testing.T) {
-	h, _ := newStepUpSwitchTestHandler(t, map[string]string{})
-
-	rec := doUpdateSettings(t, h, map[string]any{"step_up_enabled": true}, func(c *gin.Context) {
-		c.Set("auth_method", audit.AuditAuthMethodAdminAPIKey)
-	})
-
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "STEP_UP_ADMIN_API_KEY_FORBIDDEN")
-}
-
 // TestUpdateSettingsEnableStepUpFailsClosedWithoutUserService provides an
 // authenticated subject but omits the user service during step-up enablement.
 // It checks InternalServerError and retains a value other than true in storage.
@@ -1974,23 +1959,6 @@ func TestUpdateSettingsDisableStepUpRequiresStepUp(t *testing.T) {
 	rec := doUpdateSettings(t, h, map[string]any{"step_up_enabled": false}, nil)
 
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
-	require.Equal(t, "true", repo.values[identity.SettingKeyStepUpEnabled])
-}
-
-// TestUpdateSettingsDisableStepUpRejectsAdminAPIKey requests step-up
-// disablement using an administrator API-Key marker. It checks Forbidden, the
-// dedicated rejection reason, and retained enabled state in storage.
-func TestUpdateSettingsDisableStepUpRejectsAdminAPIKey(t *testing.T) {
-	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
-		identity.SettingKeyStepUpEnabled: "true",
-	})
-
-	rec := doUpdateSettings(t, h, map[string]any{"step_up_enabled": false}, func(c *gin.Context) {
-		c.Set("auth_method", audit.AuditAuthMethodAdminAPIKey)
-	})
-
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "STEP_UP_ADMIN_API_KEY_FORBIDDEN")
 	require.Equal(t, "true", repo.values[identity.SettingKeyStepUpEnabled])
 }
 
@@ -2278,4 +2246,38 @@ func TestSettingsCoverAtomicSave(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Empty(t, repo.values[site.SettingKeySiteShareImage])
 	require.Empty(t, site.ReadShareImageMetadata(repo.values[site.SettingKeySiteShareImageMeta]).Hash)
+}
+
+// TestUpdateSettingsMarketplaceThresholds checks that a partial save preserves
+// zero, returns both current values, and rejects an invalid batch atomically.
+func TestUpdateSettingsMarketplaceThresholds(t *testing.T) {
+	const samples = "marketplace_metrics_min_samples"
+	const tokens = "marketplace_metrics_min_input_tokens"
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{samples: "8", tokens: "18000"})
+	rec := doUpdateSettings(t, h, map[string]any{samples: 0}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var result struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.Equal(t, "0", string(result.Data[samples]))
+	require.Equal(t, "18000", string(result.Data[tokens]))
+	rec = doUpdateSettings(t, h, map[string]any{tokens: 0}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, invalid := range []any{-1, 0.5, int64(1 << 53), int64(1<<53 + 1)} {
+		rec = doUpdateSettings(t, h, map[string]any{samples: 10, tokens: invalid}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Equal(t, "0", repo.values[samples])
+		require.Equal(t, "0", repo.values[tokens])
+	}
+
+	// The largest accepted integer must round-trip through storage and JSON.
+	const safeMax = int64(1<<53 - 1)
+	rec = doUpdateSettings(t, h, map[string]any{samples: safeMax, tokens: safeMax}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	for _, key := range []string{samples, tokens} {
+		require.Equal(t, "9007199254740991", repo.values[key])
+		require.Equal(t, repo.values[key], string(result.Data[key]))
+	}
 }

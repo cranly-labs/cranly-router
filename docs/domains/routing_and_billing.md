@@ -104,12 +104,15 @@ Fast 与服务档位结算：
 - 分组通过 `openai_fast_policy` 配置跟随请求、强制 Fast、强制 Ultra Fast 或关闭加速；分组与 Key 级完整优先级及旧布尔字段兼容见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。
 - OpenAI 计费档位从低到高为 Standard、Fast、Ultrafast。上游明确报告更低档位时按该档位结算；Codex OAuth 返回的 `default` 可能仅为回显，沿用转发档位。
 
-推理档位上限与映射：
+<a id="group_reasoning_effort"></a>
+#### 分组推理档位
+
+固定档位策略对分组内所有提供商生效，覆盖原生和转换路线。OpenAI 原生 Responses 的[持续推理](../interfaces/openai_upstream.md#responses_native_features)独立授权，既不参与固定档位映射和上限比较，也不触发提供商档位组合映射。
 
 - 上限适用输入：`max_reasoning_effort` 与 `max_reasoning_effort_over_limit` 仅约束客户端显式传入的 `reasoning.effort`、`reasoning_effort`、`output_config.effort` 或 `thinkingConfig.thinkingLevel`（忽略桥接默认值）。
-- 先按分组模型范围映射（精确、前缀或后缀）计算有效档位，再按 `minimal < low < medium < high < xhigh < max` 比较：`downgrade`（默认）降为上限，`deny` 返回本地 403 业务限制错误。`none` 可出现在映射与审计中但不参与上限排序。
+- 用 Key 重定向及分组映射后的模型名匹配一条规则（精确优先、最长前后缀次之、全局最后），再按 `minimal < low < medium < high < xhigh < max` 比较：`downgrade`（默认）降为上限，`deny` 在选择提供商前拒绝超限请求（HTTP 403，Responses WS 1008）。`none` 可出现在映射与审计中但不参与上限排序。
 - 普通转发层不擅自改写推理档位，Usage Log 同时记录策略前请求档位与最终转发档位。复合 Key 按选定分组策略执行；HTTP Responses、Chat、Messages、Gemini 转换及 Responses WebSocket 每帧均执行同一判定，策略快照随认证缓存传播。
-- 推理映射与上限在执行时按选中提供商、目标协议和模型能力校验（Anthropic 原生与 OpenAI 范围各自校验，混合分组不能强推不支持的值；兼容桥区分 `xhigh` 与 `max` 且保持计费档位不变）。
+- 调度、提供商组合映射、价格预检和转发共用有效档位。同组重试复用已处理的请求，跨组回退从原始请求按目标组重新计算。适配器按上游能力编码，不重复应用分组映射。仅有思考预算、开关或协议转换默认值时不推算固定档位。
 
 观测回写与模块边界：
 
@@ -171,17 +174,20 @@ Fast 与服务档位结算：
 - 提供商 `rate_multiplier` 只影响提供商成本统计和额度累计，不影响用户扣款；Qoder 沿用同一价格回退规则。`PricingAt` 为零时价格配置分时关闭（目录分时独立算时刻；网关在结算开始时读取配置级设置，认证快照不含分组价格字段）。
 - 资金分配分别携带订阅倍率（首订阅 `ActualCost / TotalCost`）和余额倍率；仅 token 模式对两者及套餐倍率叠加高峰因子，图片、视频和按次模式高峰因子固定为 1，订阅超额按余额倍率结算。
 
-计费模式分派、媒体与图片缓存：
+<a id="image_billing_dimensions"></a>
+### 计费模式、图片尺寸与缓存
 
 结算按价卡声明的计费模式分派，与模型名无关：
 
 | 计费模式 | 查价与区间匹配规则 | 普通网关结算乘数 |
 | --- | --- | --- |
 | `token` | 按输入、输出、缓存及细分媒体 token 桶与对应倍率计算 | 各桶实际 token 用量 |
-| `image` | 按尺寸档位 `512`/`1K`/`2K`/`4K`/`8K` 查价：`1K`..`4K` 自定义像素按最长边 `max(width, height)` 折算，超 `4K` 像素面积上限归入 `8K`，未配 `512` 时回退 `1K` 或价卡默认单价 | 静态图片 × 张数；GIF × 帧数 |
+| `image` | 按尺寸档位 `512`/`1K`/`1.5K`/`2K`/`4K`/`8K` 查价：`1K`..`4K` 自定义像素按最长边 `max(width, height)` 折算，超 `4K` 像素面积上限归入 `8K`，未配 `512` 时回退 `1K` 或价卡默认单价 | 静态图片 × 张数；GIF × 帧数 |
 | `video` | 按输出秒数计价（详见下文视频规则） | 总输出秒数 |
 | `per_request` | 依次匹配：非空标签 -> 无标签的总输入上下文区间 -> 显式默认按次价（尺寸标签不参与上下文匹配）；全未命中返回缺价（默认 `0` 不代表免费） | 输出数（GIF 仍按文件数） |
 
+- 图片尺寸证据：`image_input_size` 保留输入提示，`image_output_size` 保留成图尺寸。普通图片以实际输出归档，其次使用可解析的输入，最后回退 `2K`。上游像素参数不能作为固定档位。仅按所选分辨率计价的路线（如 [Grok](../interfaces/grok_upstream.md#图片与视频请求格式)）使用最终出站档位覆盖输出归类。
+- 写入契约：用户计费、提供商成本和用量行共用一个有效档位。`image_size` 必须符合数据库约束，`image_size_breakdown` 与 `image_pricing.resolution`（如有）保持一致。独立的 `1.5K` 仅由显式分辨率选定，普通 1536 像素长边仍归入 `2K`。
 - 创作台计费衔接：创作台按生效价卡解析计费方式并按提交快照预占资金；模型限制、预估与上游用量缺失时的结算见[创作台计费](creative_studio.md#生图-token-预估与用量来源)。
 - 按张组合价按有效质量、分辨率查价，输出价乘成功张数，加输入价乘提交源图数，再应用倍率。自定义按张、按次单价命中时覆盖完整操作。用量的 `image_pricing` 记录操作、来源、质量、源图数与分辨率。系统调用和提供商成本各自保留规则优先级。
 - GIF 帧数与快照：GIF 用 `image_count` 记文件数、`image_frame_count` 记完整 GIF 字节解析的计费帧数（`token` 价卡按上游 token 结算，预占阶段按请求帧数缩放图像输出 token 估算）。

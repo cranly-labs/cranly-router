@@ -12,9 +12,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	keytestkit "github.com/TokenFlux/TokenRouter/internal/apikey/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -174,6 +176,7 @@ func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+test.name, nil)
 		c.Params = gin.Params{{Key: "model", Value: "/" + test.name}}
 		c.Set(string(keyhttp.ContextKeyAPIKey), key)
+		gatewayhttp.ApplyAPIKeyModelRedirect(c, key)
 		handler.GeminiV1BetaGetModel(c)
 		require.Equal(t, test.status, rec.Code, test.name)
 	}
@@ -1623,4 +1626,202 @@ func TestGatewayRoutesCodexModelsManifestPathIsRemoved(t *testing.T) {
 	require.NotEmpty(t, registered[http.MethodPost+" /backend-api/codex/responses"])
 	require.Empty(t, registered[http.MethodGet+" /backend-api/codex/models"])
 	require.Equal(t, registered[http.MethodGet+" /v1/models"], registered[http.MethodGet+" /models"])
+}
+
+// TestProtocolLabCodexCatalogEffortBranches exercises the full resolver and
+// both registered discovery paths. The base supports high, but the provider
+// redirects that effort to a model that cannot use tools at high. A separate
+// mapping hits a non-whitelisted target and must not fall back to the base.
+func TestProtocolLabCodexCatalogEffortBranches(t *testing.T) {
+	attrs := modelcatalog.Attributes{
+		Context: new(48000), InputModalities: new([]string{"text", "image"}), OutputModalities: new([]string{"text"}),
+		ToolCall: new(true), Reasoning: new(true), DefaultReasoningEffort: new("medium"),
+		ReasoningOptions: new([]modelcatalog.ReasoningOption{{Type: "effort", Values: []*string{new("low"), new("medium"), new("high"), new("max")}}}),
+	}
+	variant := attrs.Clone()
+	variant.Context = new(32000)
+	variant.Conditions = new(modelcatalog.ParameterConditions{"tool_call": {Efforts: []string{"medium"}}})
+	for _, strip := range []bool{false, true} {
+		t.Run(map[bool]string{true: "stripped", false: "forwarded"}[strip], func(t *testing.T) {
+			lab := newProtocolLabRouter(t, labOptions{
+				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				Providers: []labProvider{
+					{
+						Platform: "openai", Models: []string{"base", "variant"}, ModelMapping: map[string]string{"coding": "base"},
+						Credentials: map[string]any{
+							provider.EffortModelMappingCredentialKey:            map[string]any{"coding": map[string]any{"high": "variant", "low": "blocked"}},
+							provider.EffortModelMappingStripEffortCredentialKey: strip,
+						},
+					},
+					{Platform: "anthropic", Model: "converted", EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}},
+				},
+				ModelAttributeRules: []routing.ModelAttributeRule{{Models: []string{"base", "converted"}, Attributes: attrs}, {Models: []string{"variant"}, Attributes: variant}},
+			})
+			lab.groupMu.Lock()
+			lab.group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"coding", "converted"}}
+			lab.group.MaxReasoningEffort = "high"
+			lab.groupMu.Unlock()
+			get := func(path string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+				req.Header.Set("User-Agent", "codex-tui/0.177.4")
+				w := httptest.NewRecorder()
+				lab.ServeHTTP(w, req)
+				return w
+			}
+			for _, path := range []string{"/v1/models?format=codex", "/models?client_version=0.177.4"} {
+				w := get(path)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				list := gjson.Parse(w.Body.String())
+				require.JSONEq(t, `["coding","converted"]`, list.Get("models.#.slug").Raw)
+				// Only the stripped high branch accepts tools, so only it can
+				// constrain the ordinary model's 48K window.
+				require.Equal(t, map[bool]int64{true: 32000, false: 48000}[strip], list.Get("models.0.context_window").Int())
+				want := `["medium"]`
+				if strip {
+					want = `["medium","high"]`
+				}
+				require.JSONEq(t, want, list.Get("models.0.supported_reasoning_levels.#.effort").Raw)
+			}
+			lab.groupMu.Lock()
+			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, FeaturesConfig: map[string]any{"codex_model_catalog": false}}
+			lab.groupMu.Unlock()
+			require.Equal(t, http.StatusForbidden, get("/v1/models?format=codex").Code)
+			standard := get("/models?client_version=0.177.4")
+			require.JSONEq(t, `["coding","converted"]`, gjson.Get(standard.Body.String(), "data.#.id").Raw)
+			require.False(t, gjson.Get(standard.Body.String(), "models").Exists())
+		})
+	}
+}
+
+// TestProtocolLabCatalogOAuthOnly verifies discovery and request admission
+// agree for a non-API-key credential that is not an OAuth session.
+func TestProtocolLabCatalogOAuthOnly(t *testing.T) {
+	for _, only := range []bool{true, false} {
+		t.Run(map[bool]string{true: "restricted", false: "open"}[only], func(t *testing.T) {
+			const model = "claude-sonnet-4-6"
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(buildUpstreamTextSSE(protocol.ProtocolAnthropicMessages, model, "lab", "OK")))
+			}))
+			defer up.Close()
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers:           []labProvider{{ID: 1, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeServiceAccount, BaseURL: up.URL, Model: model, ModelMapping: map[string]string{"gpt-5": model}}},
+				ModelAttributeRules: []routing.ModelAttributeRule{{Models: []string{model}, Attributes: modelcatalog.Attributes{Context: new(64000), InputModalities: new([]string{"text"}), OutputModalities: new([]string{"text"}), ToolCall: new(true)}}},
+			})
+			lab.groupMu.Lock()
+			lab.group.RequireOAuthOnly = only
+			lab.groupMu.Unlock()
+			call := func(method, path, body string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("User-Agent", "codex_exec/0.178.0")
+				w := httptest.NewRecorder()
+				lab.ServeHTTP(w, req)
+				return w
+			}
+			res := call(http.MethodPost, "/v1/responses", `{"model":"gpt-5","stream":true,"input":"hello vertex"}`)
+			require.Equal(t, map[bool]int{true: 404, false: 200}[only], res.Code)
+			for _, tc := range []struct{ path, match string }{
+				{"/v1/models", `data.#(id=="gpt-5")`},
+				{"/v1/models?format=codex", `models.#(slug=="gpt-5")`},
+			} {
+				list := call(http.MethodGet, tc.path, "")
+				require.Equal(t, http.StatusOK, list.Code)
+				require.Equal(t, res.Code == http.StatusOK, gjson.Get(list.Body.String(), tc.match).Exists(), tc.path)
+			}
+		})
+	}
+}
+
+// TestProtocolLabCatalogUnreachableEffort checks that a high-only branch
+// cannot shrink or hide a default model after the group caps effort.
+func TestProtocolLabCatalogUnreachableEffort(t *testing.T) {
+	base := modelcatalog.Attributes{Context: new(64000), InputModalities: new([]string{"text", "image"}), OutputModalities: new([]string{"text"}), ToolCall: new(true), Reasoning: new(true), DefaultReasoningEffort: new("medium"), ReasoningOptions: new([]modelcatalog.ReasoningOption{{Type: "effort", Values: []*string{new("medium"), new("high")}}})}
+	for _, tools := range []bool{false, true} {
+		high := base.Clone()
+		high.ToolCall = &tools
+		high.Context = new(8000)
+		high.InputModalities = new([]string{"text"})
+		lab := newProtocolLabRouter(t, labOptions{
+			AllowedProtocols:    []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+			Providers:           []labProvider{{Platform: "openai", Models: []string{"base", "variant"}, ModelMapping: map[string]string{"coding": "base"}, Credentials: map[string]any{provider.EffortModelMappingCredentialKey: map[string]any{"coding": map[string]any{"high": "variant"}}}}},
+			ModelAttributeRules: []routing.ModelAttributeRule{{Models: []string{"base"}, Attributes: base}, {Models: []string{"variant"}, Attributes: high}},
+		})
+		for _, action := range []string{"deny", "downgrade", "remap"} {
+			lab.groupMu.Lock()
+			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"customer": "coding"}}
+			lab.group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"customer"}}
+			lab.group.MaxReasoningEffort = "medium"
+			lab.group.MaxReasoningEffortOverLimit = action
+			if action == "remap" {
+				lab.group.MaxReasoningEffort = ""
+				lab.group.MaxReasoningEffortOverLimit = ""
+				lab.group.ReasoningEffortMappings = []routing.ReasoningEffortMapping{{From: "high", To: "medium", Model: "coding"}}
+			}
+			lab.groupMu.Unlock()
+			req := httptest.NewRequest(http.MethodGet, "/v1/models?format=codex", nil)
+			req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+			w := httptest.NewRecorder()
+			lab.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			entry := gjson.Get(w.Body.String(), "models.0")
+			require.Equal(t, "customer", entry.Get("slug").String(), action)
+			require.Equal(t, int64(64000), entry.Get("context_window").Int())
+			require.JSONEq(t, `["text","image"]`, entry.Get("input_modalities").Raw)
+			require.JSONEq(t, `["medium"]`, entry.Get("supported_reasoning_levels.#.effort").Raw)
+		}
+	}
+}
+
+// TestGeminiCatalogAuthorizedResource follows the production Google Key
+// middleware, including prefix selection and its one-hop model rewrite.
+func TestGeminiCatalogAuthorizedResource(t *testing.T) {
+	for _, composite := range []bool{false, true} {
+		group := &routing.Group{ID: 42, Status: "active", Hydrated: true, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}
+		user := &identity.User{ID: 1, Status: "active", Balance: 100, GroupRestrictionsLoaded: true}
+		key := &apikey.APIKey{
+			ID: 2, Key: "client-secret", User: user, UserID: user.ID, Status: "active", BillingMode: "balance", Group: group, GroupID: &group.ID,
+			ModelMapping: map[string]string{"a": "b", "b": "absent", "wild-*": "b", "work?low": "b"},
+		}
+		prefix := ""
+		if composite {
+			prefix = "team/"
+			key.Group, key.GroupID, key.IsComposite = nil, nil, true
+			key.CompositeGroups = []apikey.APIKeyCompositeGroup{{GroupID: group.ID, Group: group, Prefix: "team", NormalizedPrefix: "team"}}
+		}
+		cfg := &config.Config{}
+		keys := keytestkit.NewService(&openCodeHTTPKeys{key: key}, nil, nil, nil, nil, nil, cfg)
+		t.Cleanup(keys.Stop)
+		handler := newGatewayModelsHandlerForTest(&gatewayModelsProviderRepoStub{byGroup: map[int64][]provider.Record{group.ID: {{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"b", "wild-one", "direct"}}}}}})
+		router := gin.New()
+		router.Use(newGatewayAuthorization(keys, nil, cfg, true))
+		router.GET("/v1beta/models", handler.GeminiV1BetaListModels)
+		router.GET("/v1beta/models/*model", handler.GeminiV1BetaGetModel)
+		get := func(suffix string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/v1beta/models"+suffix, nil)
+			req.Header.Set("x-goog-api-key", key.Key)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			return w
+		}
+		list := get("")
+		require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+		entries := gjson.Get(list.Body.String(), "models").Array()
+		require.Len(t, entries, 3, list.Body.String())
+		for _, entry := range entries {
+			name := strings.TrimPrefix(entry.Get("name").String(), "models/")
+			require.Contains(t, []string{prefix + "a", prefix + "wild-one", prefix + "direct"}, name)
+			one := get("/" + name)
+			require.Equal(t, http.StatusOK, one.Code, one.Body.String())
+			require.JSONEq(t, entry.Raw, one.Body.String())
+		}
+		require.Equal(t, http.StatusNotFound, get("/"+prefix+"wild-unlisted").Code)
+		require.Equal(t, http.StatusNotFound, get("/"+prefix+"b").Code)
+		if composite {
+			require.Equal(t, http.StatusOK, get("/TEAM/a").Code)
+			require.Equal(t, http.StatusBadRequest, get("/other/a").Code)
+		}
+	}
 }

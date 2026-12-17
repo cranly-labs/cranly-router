@@ -1349,6 +1349,8 @@ func TestAPIContracts(t *testing.T) {
 					"usd_exchange_rate": 0,
 					"marketplace_availability_bucket_minutes": 120,
 					"marketplace_availability_window_days": 7,
+                    "marketplace_metrics_min_samples": 5,
+                    "marketplace_metrics_min_input_tokens": 10000,
 					"table_default_page_size": 20,
 						"table_page_size_options": [10, 20, 50, 100],
 					"usage_ranking_limit": 20,
@@ -1700,6 +1702,8 @@ func TestAPIContracts(t *testing.T) {
 					"usd_exchange_rate": 0,
 					"marketplace_availability_bucket_minutes": 120,
 					"marketplace_availability_window_days": 7,
+                    "marketplace_metrics_min_samples": 5,
+                    "marketplace_metrics_min_input_tokens": 10000,
 					"table_default_page_size": 20,
 					"table_page_size_options": [10, 20, 50],
 					"usage_ranking_limit": 20,
@@ -2178,19 +2182,6 @@ func (r *stubUserRepo) GetByID(ctx context.Context, id int64) (*identity.User, e
 func (r *stubUserRepo) GetByEmail(ctx context.Context, email string) (*identity.User, error) {
 	for _, user := range r.users {
 		if user.Email == email {
-			clone := *user
-			return &clone, nil
-		}
-	}
-	return nil, identity.ErrUserNotFound
-}
-
-// GetFirstAdmin returns an outer copy of an active seeded administrator, or
-// ErrUserNotFound. If several qualify, map iteration determines the selected
-// record; nested user references remain shared with the fixture.
-func (r *stubUserRepo) GetFirstAdmin(ctx context.Context) (*identity.User, error) {
-	for _, user := range r.users {
-		if user.Role == identity.RoleAdmin && user.Status == billing.StatusActive {
 			clone := *user
 			return &clone, nil
 		}
