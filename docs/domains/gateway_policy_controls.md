@@ -45,6 +45,7 @@
 - 模型白名单：`allowed_models` 为模型列表，`restriction_model_source` 可选 `requested`、`group_mapped` 或 `upstream`（选 `upstream` 时逐提供商校验）。开启限制且白名单为空时拒绝所有模型。模型目录共用该策略，修改、停用或删除价格配置不影响模型权限和请求改写。
 - 分组 `default_image_model` 留空继承后端协议目录默认值。按最终有效分组解析缺省 Images 型号及 Responses 托管图片工具，保留显式选型和已确认的转换型号。图片能力、GIF、出站及计费共用解析结果。复合 Key 仍须先选组。
 - 图片与网页搜索：Codex 图片行为在分组「协议与访问」配置，优先级依次为分组协议设置、提供商设置、全局默认值（忽略 `routing_policy` 中旧桥接默认值）。网页搜索按全局门禁、提供商覆盖顺序判断。
+- [Codex 模型清单](../interfaces/model_catalog_and_marketplace.md#codex_model_catalog)开关与自定义模型列表独立。复合 Key 按已授权绑定分别读取，关闭不会修改请求协议权限或别名。复制分组继承该设置，更新后沿用分组认证缓存失效流程。
 - 快照读取：策略经分组管理保存，普通 Key 和复合 Key 快照分别深拷贝。请求优先读取匹配分组的可信认证快照，回退与管理查询读取目标分组策略；读取或解码失败时，模型白名单按原样生效。
 
 ## 协议与能力准入
@@ -92,7 +93,7 @@
 
 ## 认证与隐私
 
-- OAuth 与隐私门禁：`require_oauth_only` 排除 API Key 等非 OAuth 提供商；`require_privacy_set` 要求上游隐私状态已确认。OpenAI 与 Antigravity 隐私检查和设置可在创建、刷新或维护流程触发，热路径读取已验证状态，刷新成败以刷新结果为准。
+- 目录、请求调度和调度诊断共用 `ProviderRequirements`。开启 `require_oauth_only` 仅允许 OAuth 与 Setup Token，排除 API Key、服务账号和 Bedrock 等其他凭据；`require_privacy_set` 要求上游隐私状态已确认。OpenAI 与 Antigravity 隐私检查和设置可在创建、刷新或维护流程触发，热路径读取已验证状态，刷新成败以刷新结果为准。
 - 客户端判定与传输选择：OpenAI 客户端访问判定在 HTTP、Live 和自动探针共用同一套规则（按需读取 Header，TLS 路由只传匹配结果）；WS 传输选择共用唯一 egress 决策，并在调用时读取配置和动态客户端放行设置。
 - 提供商模型白名单：缺失或为空时允许任意模型 ID（含统一目录未收录型号）；非空时在提供商映射后校验最终模型，支持末尾通配符和 `*`。OAuth、站点及端点资格分别检查，OAuth 和 API Key 透传模式同样执行这些规则。
 - 会话隔离与防伪造：不同提供商、团队和用户上下文彼此隔离不复用。OAuth passthrough、Claude Code 客户端形态限制和客户端白名单须与提供商类型及请求指纹联合校验，客户端仅伪造 User-Agent 无法通过官方客户端判定。
@@ -109,6 +110,7 @@ Claude Code 官方客户端形态准入在分组与提供商两层共用五类�
 
 分组与提供商协同规则：
 
+- 目录按分组和提供商允许的形态取交集。任一侧限制 Claude Code 时，只有至少一种形态能同时通过两侧的 Messages 入口可见；该路线不贡献 Responses 等其他入口的属性。实际请求仍校验具体形态。
 - 分组门禁：`groups.claude_code_only` 开启时，仅允许匹配 `groups.claude_code_allowed_clients` 的原生 Anthropic Messages 请求进入（保存时至少勾选一类；历史 `null` 按五类全放行兼容，显式空数组拒绝全部请求）。
 - 分组不匹配回退：形态不匹配且配置了 `fallback_group_id_on_invalid_request` 时，沿回退链寻找首个放行当前形态或未开启限制的分组。
 - 提供商门禁：全部 `anthropic` 平台提供商，以及 `credentials.upstream_protocols` 含 `anthropic_messages` 的其他平台 `apikey` 提供商支持在 `extra` 配置 `claude_code_only` 与 `claude_code_allowed_clients`。
@@ -117,7 +119,7 @@ Claude Code 官方客户端形态准入在分组与提供商两层共用五类�
 ## 推理与 Header
 
 - [持续推理](../interfaces/openai_upstream.md#responses_native_features)由分组独立授权，不参与固定档位排序或组合模型映射。
-- Reasoning effort：分组可设置最大 reasoning effort 和 effort 映射，由平台适配器转为 Anthropic thinking、OpenAI reasoning 或 Qoder、Gemini 原生字段。手动关闭、平台不支持和管理员上限三者优先级固定；无效字符串保持默认值或被拒绝，不会静默提高推理强度。
+- [固定推理档位](routing_and_billing.md#group_reasoning_effort)对组内所有提供商统一执行。显式档位先映射再检查上限，超限可降档或拒绝。OpenAI 的持续推理开关单独生效。
 - 档位快照：HTTP 在策略改写点记录客户端档位并固化策略快照；WS 每轮区分客户端原始档位与最终转发档位（桥接默认值不计入客户端请求，且任何阶段不从模型名后缀推断档位）。
 - 组合映射衔接：提供商组合映射消费策略后的有效档位，详见[提供商组合映射](routing_and_billing.md#provider_effort_model_mapping)；异步完成只读取固化值。
 - Fast / Ultra Fast 判定：分组和 Key 两层加速规则统一解析，HTTP 报文、WS 帧和模型广场报价共用判定结果，协议拒绝、HTTP/SSE 错误与 WS 错误帧由各协议适配层输出。
