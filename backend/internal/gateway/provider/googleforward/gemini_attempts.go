@@ -48,12 +48,6 @@ import (
 // between error stages, and identify compatibility request and presentation
 // values.
 const (
-	geminiMaxRetries = 5 // same-provider retry count cap
-
-	// maxRelayRetryDelay caps a relay's Retry-After wait before the next
-	// same-provider attempt; it matches the OpenAI 429 retry cap.
-	maxRelayRetryDelay = 8 * time.Second
-
 	geminiAppliedTempPolicyHeader = "X-TokenRouter-Internal-Temp-Policy-Applied" // applied temporary-policy marker
 
 	// Missing functionCall thought signatures receive this sentinel through
@@ -223,7 +217,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	options.Do = func(req *http.Request) (*http.Response, error) {
 		return s.Transport.Do(req, proxyURL, provider.Record.ID, provider.Record.Concurrency)
 	}
-	options.CountFallback = action == "countTokens" && isGoogleAccount(provider)
+	options.CountFallback = action == "countTokens" && !isGeminiRelay(provider)
 	options.EstimateCount = func() int { return gemininative.EstimateGeminiCountTokens(body) }
 	var requestID string
 	var compatibilityResult *forwardcore.MessagesResult
@@ -405,33 +399,6 @@ func (s *Gemini) checkErrorPolicyInLoop(
 	return policy != providercore.ErrorPolicyNone, rebuilt
 }
 
-// shouldRetryGeminiUpstreamError selects quota and server retries plus Code
-// Assist status 403. OAuth records with missing oauth_type and a project ID
-// select legacy Code Assist mode for that decision.
-func (s *Gemini) shouldRetryGeminiUpstreamError(provider *gatewayprovider.ExecutionProvider, statusCode int) bool {
-	switch statusCode {
-	case 429, 500, 502, 503, 504, 529:
-		return true
-	case 403:
-		// Restrict status-403 retries to Code Assist credentials,
-		// including the legacy project-bearing form, so other OAuth
-		// modes proceed to final provider policy.
-		if provider == nil || provider.Record.Type != capability.ProviderTypeOAuth {
-			return false
-		}
-		oauthType := strings.ToLower(strings.TrimSpace(provider.View().GetCredential("oauth_type")))
-		if oauthType == "" && strings.TrimSpace(provider.View().GetCredential("project_id")) != "" {
-			// A populated project_id with no oauth_type selects
-			// legacy Code Assist mode, keeping historical records
-			// eligible for the same status-403 retry branch.
-			oauthType = "code_assist"
-		}
-		return oauthType == "code_assist"
-	default:
-		return false
-	}
-}
-
 // buildGeminiFailureOutcome applies final provider policy and constructs retry
 // metadata from the raw upstream response. Callers run native counting fallback
 // first and retain responsibility for request-ID headers, diagnostic events,
@@ -461,7 +428,7 @@ func (s *Gemini) buildGeminiFailureOutcome(
 		retryableOnSameProvider = provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
 	} else {
 		message := strings.ToLower(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
-		outcome.googleConfigError = !usesExternalGeminiRetry(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
+		outcome.googleConfigError = !isGeminiRelay(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
 		defaultFailover := outcome.googleConfigError || s.shouldFailoverGeminiUpstreamError(resp.StatusCode)
 		if !decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
 			return outcome
@@ -472,7 +439,6 @@ func (s *Gemini) buildGeminiFailureOutcome(
 		Platform:                provider.Record.Platform,
 		StatusCode:              resp.StatusCode,
 		ResponseHeaders:         resp.Header.Clone(),
-		SameProviderRetryDelay:  relayRetryDelay(provider, resp.Header),
 		ResponseBody:            body,
 		RetryableOnSameProvider: retryableOnSameProvider,
 	}
@@ -626,31 +592,10 @@ func isGoogleAccount(value *gatewayprovider.ExecutionProvider) bool {
 	return value.Record.Platform == capability.PlatformGemini
 }
 
-// usesExternalGeminiRetry reports whether ordinary upstream retries and
-// transport failovers belong to the outer gateway loop instead of Gemini's
-// local retry backoff. Non-Gemini relays and third-party Gemini API Keys both
-// delegate retries to the outer gateway so slow relays do not enter local
-// multi-attempt backoff and transport faults can fail over across providers.
-func usesExternalGeminiRetry(value *gatewayprovider.ExecutionProvider) bool {
+// isGeminiRelay identifies endpoints outside Google project and count policy.
+func isGeminiRelay(value *gatewayprovider.ExecutionProvider) bool {
 	if value == nil {
 		return false
 	}
 	return !isGoogleAccount(value) || value.View().IsGeminiThirdPartyProvider()
-}
-
-// relayRetryDelay returns the same-provider wait a relay requests through
-// Retry-After, capped at maxRelayRetryDelay so one response cannot hold a
-// pooled request open for the provider's whole cooldown. Official Google
-// accounts and responses without a future deadline return zero, keeping shared
-// retry timing.
-func relayRetryDelay(value *gatewayprovider.ExecutionProvider, headers http.Header) time.Duration {
-	if value == nil || !usesExternalGeminiRetry(value) {
-		return 0
-	}
-	now := time.Now()
-	reset := upstream.RetryAfterResetTime(headers, now)
-	if reset == nil {
-		return 0
-	}
-	return min(reset.Sub(now), maxRelayRetryDelay)
 }

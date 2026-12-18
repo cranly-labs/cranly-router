@@ -7,7 +7,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -83,11 +82,7 @@ type Dependencies struct {
 	SelectCompatible CompatibleSelector // OpenAI and Grok load-aware provider selector
 	SelectGeneric    GeminiSelector     // Gemini load-aware provider selector
 
-	// StopOAuth429 optionally stops further provider switches after configured
-	// OAuth 429 limits are reached; nil disables OAuth-specific switch caps.
-	StopOAuth429 func(*gatewayprovider.ExecutionProvider, int, int, *failover.OAuth429State) bool
-	// Enter optionally registers each outbound exchange with active request
-	// activity tracking and returns its completion callback when non-nil.
+	// Enter registers the active request and returns its release callback.
 	Enter       func() (func(), error)
 	MaxSwitches int // maximum in-turn provider transitions (defaults to 3 when <= 0)
 }

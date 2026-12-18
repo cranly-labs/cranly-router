@@ -11,10 +11,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -68,7 +67,6 @@ type alphaRequestAdapter struct {
 	// selection is replaced at each selection. Later callbacks use this target
 	// with execution credentials instead of their informational provider snapshot.
 	selection *gatewaycapture.SelectionResult
-	oauth429  failover.OAuth429State // request-local OAuth recovery state
 }
 
 // recordAlphaSearchUsage captures a nonnil successful search result for
@@ -196,10 +194,10 @@ func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaymedia.Al
 	}
 	provider := p.selection.Provider
 	if success {
-		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result), true, nil)
+		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result), true, nil)
 		return
 	}
-	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result), false, nil, err)
+	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result), false, nil, err)
 }
 
 // CompleteAlpha submits a nonnil successful search result with retained
@@ -214,14 +212,6 @@ func (p *alphaRequestAdapter) CompleteAlpha(_ context.Context, _ gatewaymedia.Al
 // observation callback.
 func (p *alphaRequestAdapter) SwitchAlpha(gatewaymedia.AlphaSelection) {
 	p.h.bindings.Platform.ReportSwitch()
-}
-
-// StopAlpha429 applies current-target OAuth recovery policy after transition
-// count advances. It retains mutable request-local oauth429 state across
-// attempts, so the loop invokes this callback serially before selecting
-// another provider.
-func (p *alphaRequestAdapter) StopAlpha429(_ gatewaymedia.AlphaSelection, status, count int) bool {
-	return p.h.bindings.Platform.Stop429(p.selection.Provider, status, count, &p.oauth429)
 }
 
 // AlphaClientGone reports shared HTTP failure handling's observed client
@@ -277,7 +267,7 @@ func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
 			if f.Err != nil && p.h.bindings.Common.Support.HandleOpenAISelectionBusinessError(p.c, f.Err, *p.streamStarted) {
 				return
 			}
-			cls := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestedModel, p.requestedModel, "")
+			cls := attemptsupport.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestedModel, p.requestedModel, "")
 			if !cls.ModelNotFound {
 				gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(p.c, f.Err)
 			}

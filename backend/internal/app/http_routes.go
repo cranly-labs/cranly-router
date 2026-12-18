@@ -109,12 +109,10 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 // protocol handlers and middleware. Responses WS and public usage method
 // callbacks are captured for direct dispatch on the Gin engine.
 func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
-	eGeminiNativeHTTP *gatewayhttp.GeminiNativeHandler,
-	eOpenAITextHTTP *gatewayhttp.OpenAITextHandler,
+	textHTTP *gatewayhttp.TextHandler,
 	eOpenAITokensHTTP *gatewayhttp.OpenAITokensHandler,
 	eResponsesWSHTTP *wshttp.ResponsesWSHandler,
 	eModelsHTTP *gatewayhttp.ModelsHandler,
-	eMessagesHTTP *gatewayhttp.MessagesHandler,
 	eMediaHTTP *gatewayhttp.MediaHandler,
 	eAuxiliaryHTTP *gatewayhttp.AuxiliaryHandler,
 	eLiveHTTP *gatewayhttp.LiveHandler,
@@ -123,7 +121,7 @@ func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
 	options gatewayhttp.RouteMiddleware,
 ) gatewayRouteMount {
 	return func(r *gin.Engine) {
-		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: eCountTokensHTTP, GeminiNative: eGeminiNativeHTTP, OpenAIText: eOpenAITextHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Messages: eMessagesHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Live: eLiveHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage}, options)
+		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: eCountTokensHTTP, Text: textHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Live: eLiveHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage}, options)
 	}
 }
 

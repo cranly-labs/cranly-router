@@ -18,6 +18,7 @@ import (
 	openaiprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -79,8 +80,7 @@ type CountHTTPPorts struct {
 	} // selected funding admission
 	// ReadAccess supplies a key when EffectiveAPIKey is absent. Its returned key
 	// is copied before preparation, while an effective key is returned as stored.
-	ReadAccess           func(*gin.Context) (*apikey.APIKey, bool)
-	ObserveCompatibility func(*zap.Logger) // compatibility metric observation
+	ReadAccess func(*gin.Context) (*apikey.APIKey, bool)
 	// BusinessError can write a selection rejection through the supplied callback.
 	// True means that output was handled; false permits model-availability classification.
 	BusinessError func(*gin.Context, error, bool, func(int, string, string, bool)) bool
@@ -161,9 +161,6 @@ func (p CountHTTPPorts) Access(c *gin.Context) (*apikey.APIKey, bool) {
 	key, ok := p.ReadAccess(c)
 	return apikey.CopyAPIKey(key), ok
 }
-
-// CompatibilityMetrics invokes the bound compatibility observer with the count request logger.
-func (p CountHTTPPorts) CompatibilityMetrics(log *zap.Logger) { p.ObserveCompatibility(log) }
 
 // ObserveRequest records parsed model and stream values in the HTTP Ops context.
 func (p CountHTTPPorts) ObserveRequest(c *gin.Context, model string, stream bool) {
@@ -260,8 +257,8 @@ func (b *countAttempt) Context() context.Context { return b.c.Request.Context() 
 // Select chooses and stores a count target using the original model and exclusions.
 // Errors leave the previous target stored. Success records provider observations
 // and returns its snapshot and retry limit; later operations use this selected target.
-func (b *countAttempt) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
-	target, err := b.ports.Executor.SelectCountTarget(b.Context(), b.key.GroupID, b.hash, b.parsed.Model, excluded)
+func (b *countAttempt) Select(excluded map[int64]struct{}, pin int64) (textflow.Selection, error) {
+	target, err := b.ports.Executor.SelectCountTarget(scheduler.WithRetryProvider(b.Context(), pin), b.key.GroupID, b.hash, b.parsed.Model, excluded)
 	if err != nil {
 		return textflow.Selection{}, err
 	}

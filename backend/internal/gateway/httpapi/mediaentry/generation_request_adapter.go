@@ -12,10 +12,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -96,7 +95,6 @@ type generationRequestAdapter struct {
 	// callers perform one selection and its callbacks serially per request.
 	selection *gatewaycapture.SelectionResult // retained current provider target
 	decision  scheduler.PlatformDecision      // current provider scheduling observations
-	oauth429  failover.OAuth429State          // request-local OAuth recovery state
 	// writerBefore tracks preattempt output, excluding JSON padding for OpenAI
 	// Images while using physical writer size on the Grok execution path.
 	writerBefore int
@@ -138,7 +136,7 @@ func (p *generationRequestAdapter) ActivateGeneration(_ gatewaymedia.GenerationS
 	if !p.usesGrok() {
 		p.logSchedule()
 	}
-	p.sessionHash = openaiattempt.EnsureOpenAIPoolModeSessionHash(p.sessionHash, provider)
+	p.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(p.sessionHash, provider)
 	if !p.usesGrok() {
 		p.reqLog.Debug("openai.images.provider_selected", zap.Int64("provider_id", provider.Record.ID), zap.String("provider_name", provider.Record.Name))
 	}
@@ -238,24 +236,16 @@ func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatew
 		return
 	}
 	if success {
-		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result), true, nil)
+		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result), true, nil)
 		return
 	}
-	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result), false, nil, err)
+	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result), false, nil, err)
 }
 
 // SwitchGeneration records provider-transition feedback for the retained
 // current selection.
 func (p *generationRequestAdapter) SwitchGeneration(gatewaymedia.GenerationSelection) {
 	p.h.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
-}
-
-// StopGeneration429 applies the Runtime's OAuth stopping policy to the
-// current target. The policy mutates request-local oauth429 state, so callers
-// invoke it serially after transition count advances and before another
-// selection.
-func (p *generationRequestAdapter) StopGeneration429(_ gatewaymedia.GenerationSelection, status, count int) bool {
-	return p.h.bindings.Platform.Stop429(p.selection.Provider, status, count, &p.oauth429)
 }
 
 // GenerationClientGone reports shared HTTP failure handling's observed client
@@ -313,7 +303,7 @@ func (p *generationRequestAdapter) ObserveGeneration(e gatewaymedia.GenerationEv
 		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsRoutingLatencyMsKey, e.Elapsed.Milliseconds())
 	case "response":
 		elapsed := e.Elapsed.Milliseconds()
-		upstream, _ := openaiattempt.GetContextInt64(p.c, gatewayhttp.OpsUpstreamLatencyMsKey)
+		upstream, _ := attemptsupport.GetContextInt64(p.c, gatewayhttp.OpsUpstreamLatencyMsKey)
 		// Separate upstream wait from HTTP response handling when both timings are
 		// observed; retain the total when subtraction would exhaust the measured interval.
 		if upstream > 0 && elapsed > upstream {
@@ -400,9 +390,9 @@ func (p *generationRequestAdapter) completeImages(result *forwardcore.OpenAIResu
 		if provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeOAuth {
 			h.bindings.Common.Selection.UpdateCodexUsageSnapshotFromHeaders(c.Request.Context(), provider.Record.ID, result.ResponseHeaders)
 		}
-		h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, result.Timings.TTFTMs())
+		h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, result.Timings.TTFTMs())
 	} else {
-		h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, nil)
+		h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, nil)
 	}
 
 	userAgent := c.GetHeader("User-Agent")
@@ -519,7 +509,7 @@ func (p *generationRequestAdapter) MediaClassify() gatewayhttp.MediaNoProvider {
 		platform = capability.PlatformGrok
 		routing = p.routingModel
 	}
-	result := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestModel, routing, platform)
+	result := attemptsupport.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestModel, routing, platform)
 	return gatewayhttp.MediaNoProvider{ModelNotFound: result.ModelNotFound, Status: result.Status, Type: result.ErrType, Message: result.Message}
 }
 
@@ -572,7 +562,7 @@ func (p *generationRequestAdapter) MediaSimpleExhausted() {
 // absent. GetContextInt64 handles compatible stored integer forms; this
 // helper converts that observation to the HTTP status type.
 func (p *generationRequestAdapter) mediaStatus() int {
-	status, _ := openaiattempt.GetContextInt64(p.c, gatewayhttp.OpsUpstreamStatusCodeKey)
+	status, _ := attemptsupport.GetContextInt64(p.c, gatewayhttp.OpsUpstreamStatusCodeKey)
 	return int(status)
 }
 

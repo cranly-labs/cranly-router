@@ -8,7 +8,6 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaypg "github.com/TokenFlux/TokenRouter/internal/gateway/postgres"
 	gatewayredis "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
-	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 )
 
 // assembly_gateway_wire.go registers gateway handlers, execution adapters,
@@ -23,7 +22,6 @@ var (
 	// adapters, request activity, and completion dependencies to
 	// initializeApplication.
 	gatewayAssemblyProviders = wire.NewSet(
-		gatewaysession.NewDigestSessionStore,
 		provideQoderRuntime,
 		provideBackendMode,
 		provideMediaHTTP,
@@ -32,19 +30,18 @@ var (
 		provideLiveHTTP,
 		provideLiveExecution,
 		gatewaySearchProviders,
-		provideMessageHTTPBindings,
-		provideMessageAttemptRuntime,
-		provideMessagesHTTP,
+		provideClientGroupFallbackResolver,
 		provideGatewayRequestActivity,
 		provideModelsHTTP,
 		provideResponsesWSHTTP,
-		provideOpenAITextHTTP,
-		provideOpenAITextAttemptRuntime,
-		provideOpenAIAttemptBindings,
+		provideTextHTTP,
+		provideTextAttemptRuntime,
+		provideTextAttemptBindings,
+		provideTransportBindings,
 		provideImageConversion,
 		provideUnifiedTextExecutor,
 		provideOpenAITokensHTTP,
-		provideGeminiNativeHTTP,
+		provideGeminiServices,
 		provideCountTokensHTTP,
 		provideGatewayPromptPolicy,
 		ProvideGatewayCompletionRecorders,

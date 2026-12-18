@@ -13,10 +13,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -81,7 +80,6 @@ type PlatformPorts struct {
 	// selected-provider credential resolution callback
 	Credential func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider) (string, string, error)
 	// OAuth status-specific retry stopping
-	Stop429      func(*gatewayadapter.ExecutionProvider, int, int, *failover.OAuth429State) bool
 	ReportSwitch func() // AlphaSearch provider transition observation
 }
 
@@ -93,7 +91,7 @@ type Bindings struct {
 	// into request adapters while the referenced service owners remain
 	// responsible for usable lifetime through requests and completion
 	// recording.
-	Common   openaiattempt.Bindings
+	Common   attemptsupport.Bindings
 	Platform PlatformPorts // bound media platform attempt operations
 	// application-owned HTTP concurrency resources
 	Resources *gatewayhttp.OpenAIHTTPResources

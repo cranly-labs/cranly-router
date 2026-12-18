@@ -17,10 +17,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -61,7 +60,7 @@ type Bindings struct {
 	BindSticky   func(context.Context, *int64, string, int64) error // optional session provider binder
 	Pricing      *admission.ModelPricing                            // selected model price admission
 	CostGuard    *admission.ChatCostGuard                           // optional per-turn cost guard and hold
-	Common       openaiattempt.Bindings                             // shared attempt support services
+	Common       attemptsupport.Bindings                            // shared attempt support services
 	Dependencies gatewayhttp.OpenAIDependencies                     // entry service availability checks
 	Prompt       gatewayhttp.MessagesPrompt                         // user prompt replacement dependency
 	// Keys supplies current authentication and request allowance operations. Nil
@@ -89,7 +88,6 @@ type Bindings struct {
 	Isolate         func(context.Context, *apikey.APIKey, int64, string, string) error                                                                          // session group ownership checker
 	ResponseOwner   func() session.HTTPResponseOwnerReader                                                                                                      // grouped response ownership reader
 	ReportSelection func(*gatewayprovider.SelectionResult, int64, string, bool, *int)                                                                           // selected provider outcome reporter
-	Stop429         func(*gatewayprovider.ExecutionProvider, int, int, *failover.OAuth429State) bool                                                            // OAuth 429 switch stopping policy
 	Credential      func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider) (string, string, error)                                             // provider request credential resolver
 	ResolveRouting  func(context.Context, *int64, *gatewayprovider.ExecutionProvider, string, provider.OpenAIEndpointCapability) (string, error)                // selected provider eligibility resolver
 	BeginPreemption func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (context.Context, func(), bool)                             // session replacement registration callback
@@ -477,9 +475,7 @@ func (p *openAIWSEntryAdapter) SessionHash(body []byte, seed string) string {
 	return gatewayhttp.GenerateOpenAISessionHashWithFallback(p.c, body, seed)
 }
 
-// ExplicitHash derives affinity from client-provided session signals for this
-// body. An absent usable session returns empty; a successful derivation also
-// attaches the corresponding legacy hash to Gin for compatibility lookup.
+// ExplicitHash derives affinity only from declared session signals.
 func (p *openAIWSEntryAdapter) ExplicitHash(body []byte) string {
 	return gatewayhttp.GenerateExplicitOpenAISessionHash(p.c, body)
 }
@@ -726,12 +722,6 @@ func (t *openAIWSEntryTarget) Switched() {
 	t.root.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(t.selection)
 }
 
-// Stop429 asks the bound OAuth policy whether status and switch history end
-// provider replacement.
-func (t *openAIWSEntryTarget) Stop429(status, count int, state *failover.OAuth429State) bool {
-	return t.root.bindings.Stop429(t.provider, status, count, state)
-}
-
 // Credential resolves request credentials for the selected provider and
 // retains the token on success. A resolution error leaves the prior token
 // unchanged; entry returns the error before invoking the target's session Run.
@@ -846,7 +836,7 @@ func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *for
 	captureContext = telemetry.CopyRequestCapture(captureContext, ctx)
 	return gatewayprovider.CaptureOpenAI(captureContext, &gatewayprovider.OpenAICapture{
 		Result: result, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(t.provider), Subscription: p.subscription,
-		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: openaiattempt.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, result), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
+		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: attemptsupport.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, result), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
 		RequestPayloadHash: billing.HashUsageRequestPayload(body), RequestBody: append([]byte(nil), body...), PricingAt: capture.StartedAt, APIKeyService: p.bindings.Common.Support.Quota,
 		ClientSessionID: gatewayhttp.ExtractClientSessionID(p.c), PricingUsageFields: mapping.ToUsageFields(model, result.UpstreamModel), CyberBlocked: cyber,
 	})
@@ -894,7 +884,7 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 func (t *openAIWSEntryTarget) LogFailure(err error) {
 	status, reason := gatewayhttp.SummarizeWSCloseErrorForLog(err)
 	fields := []zap.Field{zap.Int64("provider_id", t.provider.Record.ID), zap.Error(err), zap.String("close_status", status), zap.String("close_reason", reason)}
-	fields = openaiattempt.AppendOpenAIProviderProxyLogFields(fields, t.provider)
+	fields = attemptsupport.AppendOpenAIProviderProxyLogFields(fields, t.provider)
 	t.root.log.Warn("openai.websocket_proxy_failed", fields...)
 }
 

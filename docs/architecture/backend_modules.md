@@ -57,9 +57,9 @@ backend/
 │   │   ├── failover/                                    切号状态、重试预算与退避
 │   │   ├── forward/                                     转发结果、协议准备、输出观察和失败类型
 │   │   ├── httpapi/                                     网关协议入口路由与响应写出
+│   │   │   ├── attemptsupport/                          文本、媒体和 WS 共用的 HTTP 调度与响应支持
 │   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
-│   │   │   ├── openaiattempt/                           OpenAI 兼容文本入口的逐次尝试绑定
-│   │   │   └── textattempt/                             Messages 与 Gemini 入口的逐次尝试绑定
+│   │   │   └── textattempt/                             统一 HTTP 文本选号、资源管理、单次转发与完成快照
 │   │   ├── live/                                        Live 创建、会话身份、模型状态和观察者编排
 │   │   ├── media/                                       媒体生成、视频归属、搜索与 Realtime 用例
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
@@ -273,6 +273,8 @@ flowchart TB
 
 <a id="gateway_collaboration"></a>
 ## 网关协作
+
+HTTP 文本由 `gateway/text` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表可使用 Gemini 辅助选号，生成请求共用文本选号。媒体、WS 和 Live 自主管理生命周期。
 
 以下三张图使用虚线箭头表示运行时调用或能力委托。跨模块能力由 `app` 注入或通过适配器桥接，业务根包之间未必存在直接 Go import。
 

@@ -10,6 +10,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -50,14 +52,17 @@ func TestCompletionRuntimeOwnsIsolatedRatesAndSharedRecorders(t *testing.T) {
 	recorders := ProvideGatewayCompletionRecorders(nil, rates, nil, nil, nil, nil, nil, nil, nil, nil, nil, health, tasks, cfg)
 	require.Zero(t, repo.calls)
 	prices := &billing.PriceResolver{}
-	forward := messageAttemptBindings(nil, nil, nil, nil, nil, nil, nil, recorders, &messageHTTPBindings{}, nil, nil, nil, cfg, nil, nil, nil, nil, prices, nil, nil, nil)
-	require.Same(t, prices, forward.Pricing.Resolver)
-	require.Same(t, recorders.OpenAI, forward.OpenAIRecorder)
-	openai := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, recorders, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	unified := &gatewayhttp.UnifiedTextExecutor{Pricing: &admission.ModelPricing{Resolver: prices}}
+	openai := provideTransportBindings(nil, nil, nil, nil, nil, nil, recorders, nil, nil, nil, unified)
+	forward := provideTextAttemptBindings(openai, recorders, nil, nil, unified, nil)
+	require.Same(t, prices, unified.Pricing.Resolver)
+	require.NotNil(t, forward.Forward.Exchange)
+	require.Same(t, recorders.OpenAI, forward.Recorder)
+
 	cache := provideAnthropicPromptCache()
 	text := openAITextExecution(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, cache, func() time.Duration { return time.Hour }, nil)
 
-	require.Same(t, recorders.Forward, forward.Recorder)
+	require.Same(t, recorders.Forward, forward.NativeRecorder)
 	require.Same(t, recorders.OpenAI, openai.Recorder)
 	// Bind a digest and look it up through a longer chain to check the
 	// text bindings retain the prompt cache instance supplied during construction.
@@ -74,7 +79,7 @@ func TestCompletionRuntimeOwnsIsolatedRatesAndSharedRecorders(t *testing.T) {
 	require.Equal(t, 3.0, rates.OpenAI.Resolve(t.Context(), 7, 9, 1))
 	require.Equal(t, 2.0, rates.Forward.Resolve(t.Context(), 7, 9, 1))
 	require.Equal(t, 2, repo.calls)
-	require.Same(t, recorders.Forward, forward.Recorder)
+	require.Same(t, recorders.Forward, forward.NativeRecorder)
 	require.Same(t, recorders.OpenAI, openai.Recorder)
 	require.NoError(t, tasks.Stop(t.Context()))
 }
