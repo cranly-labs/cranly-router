@@ -8,6 +8,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
+type retryProviderKey struct{}
+
 // generic_selection_routes.go selects provider execution data from model
 // routes, session bindings, and the ordinary group pool.
 // A model route supplies a preferred provider list inside the already admitted
@@ -139,7 +141,7 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 			// positive cached IDs still need provider and request eligibility checks.
 			providerID, err := s.cache.GetSessionProviderID(ctx, derefGroupID(groupID), sessionHash)
 			if err == nil && providerID > 0 && slices.Contains(routingProviderIDs, providerID) {
-				if _, excluded := excludedIDs[providerID]; !excluded {
+				if _, excluded := excludedIDs[providerID]; !excluded && (RetryProvider(ctx) == 0 || RetryProvider(ctx) == providerID) {
 					// A stale binding can point to an unavailable record. Ignore that read
 					// error here so the preferred or ordinary pool can supply another
 					// candidate.
@@ -190,7 +192,7 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 			if _, ok := routingSet[acc.ID]; !ok {
 				continue
 			}
-			if _, excluded := excludedIDs[acc.ID]; excluded {
+			if _, excluded := excludedIDs[acc.ID]; excluded || (RetryProvider(ctx) != 0 && RetryProvider(ctx) != acc.ID) {
 				continue
 			}
 
@@ -272,7 +274,7 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 		// positive cached IDs still need provider and request eligibility checks.
 		providerID, err := s.cache.GetSessionProviderID(ctx, derefGroupID(groupID), sessionHash)
 		if err == nil && providerID > 0 {
-			if _, excluded := excludedIDs[providerID]; !excluded {
+			if _, excluded := excludedIDs[providerID]; !excluded && (RetryProvider(ctx) == 0 || RetryProvider(ctx) == providerID) {
 				// A stale binding can point to an unavailable record. Ignore that read
 				// error here so the preferred or ordinary pool can supply another
 				// candidate.
@@ -311,7 +313,7 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 	var selected *FlowProvider
 	for i := range providers {
 		acc := &providers[i]
-		if _, excluded := excludedIDs[acc.ID]; excluded {
+		if _, excluded := excludedIDs[acc.ID]; excluded || (RetryProvider(ctx) != 0 && RetryProvider(ctx) != acc.ID) {
 			continue
 		}
 
@@ -389,4 +391,18 @@ func (s *GenericSelector) SelectPlatform(ctx context.Context, groupID *int64, se
 	}
 
 	return selected, nil
+}
+
+// WithRetryProvider limits one selection call to the failed provider. It is
+// intentionally scoped to the selection context, never to subsequent attempts.
+func WithRetryProvider(ctx context.Context, id int64) context.Context {
+	if id == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, retryProviderKey{}, id)
+}
+
+func RetryProvider(ctx context.Context) int64 {
+	id, _ := ctx.Value(retryProviderKey{}).(int64)
+	return id
 }

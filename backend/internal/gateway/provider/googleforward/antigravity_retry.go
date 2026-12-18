@@ -49,7 +49,6 @@ func (s *Antigravity) antigravityRetryAdapter(p antigravityRetryLoopParams) (*an
 		Body:                p.body,
 		RequestedModel:      p.requestedModel,
 		Thinking:            requeststate.HealthThinking(p.ctx),
-		SingleProvider:      isSingleProviderRetry(p.ctx),
 		UserAgent:           p.userAgent,
 		PolicyModelFallback: requeststate.HealthModel(p.ctx, nil),
 
@@ -61,13 +60,6 @@ func (s *Antigravity) antigravityRetryAdapter(p antigravityRetryLoopParams) (*an
 			resp, err := p.httpUpstream.Do(req, p.proxyURL, p.provider.Record.ID, p.provider.Record.Concurrency)
 			value.Extra = gatewayprovider.ExecutionRecord(p.provider).Extra
 			return resp, err
-		},
-
-		LogConfig: func() (bool, int) {
-			if !s.Options.Configured {
-				return false, 0
-			}
-			return s.Options.LogErrorBody, s.Options.LogErrorBodyMaxBytes
 		},
 
 		Changed: func(record *providercore.Record) { p.provider.Record.Extra = record.Extra },

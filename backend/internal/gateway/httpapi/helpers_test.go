@@ -49,7 +49,6 @@ import (
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	sessiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -60,7 +59,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -539,9 +537,9 @@ type responsesFixtureInputs struct {
 // openAITextEntryProbe records preparation phases while production HTTP parsing
 // and error output run.
 type openAITextEntryProbe struct {
-	openAITextHTTPBackend                // embedded production HTTP adapter
-	events                []string       // ordered text entry phases
-	key                   *apikey.APIKey // configured authenticated fixture Key
+	textHTTPBackend                // embedded production HTTP adapter
+	events          []string       // ordered text entry phases
+	key             *apikey.APIKey // configured authenticated fixture Key
 	// allowed, owned, image and canceled choose independent entry-check
 	// outcomes before no-attempt execution. Tests set these flags before
 	// invoking the handler and keep them stable through that request.
@@ -554,16 +552,7 @@ type openAITextEntryProbe struct {
 	// call captures prepared execution by value while retaining body,
 	// funding and other nested references. Tests inspect it before
 	// modifying the shared fixture input.
-	call *OpenAITextCall
-}
-
-// openAITextNoAttempt is the inactive ResponsePorts value returned by the
-// fixture Execution method. CanAttempt is its configured operation; direct loop
-// callers stop when it returns false before consulting the embedded methods.
-type openAITextNoAttempt struct {
-	// ResponsePorts stays unconfigured; CanAttempt ends a direct loop
-	// before another required operation can reach this nil interface.
-	textflow.ResponsePorts /* unconfigured attempt-loop methods */
+	call *execution.Request
 }
 
 // openAITextReadProbe counts attempted reads through its configured request
@@ -623,12 +612,12 @@ type prefaceBackend struct {
 // geminiPrefaceBackend shares preface observations while capturing prepared
 // Gemini execution input.
 type geminiPrefaceBackend struct {
-	GeminiNativeBackend                                          // unconfigured scheduling/storage fixture methods
-	base                *prefaceBackend                          // shared preface phase recorder
-	request             execution.Request                        // captured unified execution request
-	output              *MessagesOutput                          // captured Messages output pointer
-	bound               int64                                    // configured cached provider identity
-	onExecute           func(context.Context, execution.Request) // optional assertion hook run inside Execute
+	TextBackend                                          // unconfigured scheduling/storage fixture methods
+	base        *prefaceBackend                          // shared preface phase recorder
+	request     execution.Request                        // captured unified execution request
+	output      *TextOutput                              // captured Messages output pointer
+	bound       int64                                    // configured cached provider identity
+	onExecute   func(context.Context, execution.Request) // optional assertion hook run inside Execute
 }
 
 // unifiedRecordFunds reports successful settlement for usage tests through the
@@ -2670,7 +2659,7 @@ func (p *openAITextEntryProbe) ValidateOwner(context.Context, int64, string, int
 // adapter.
 func (p *openAITextEntryProbe) SetOwner(c *gin.Context, u, k int64) {
 	p.mark("owner-set")
-	p.openAITextHTTPBackend.SetOwner(c, u, k)
+	p.textHTTPBackend.SetOwner(c, u, k)
 }
 
 // Moderate records fixture moderation order and returns the retained decision
@@ -2767,20 +2756,6 @@ func (p *openAITextEntryProbe) MessageProviderModel(_ context.Context, _ *apikey
 	return model
 }
 
-// Execution retains a copied HTTP call and returns inactive direct-loop ports.
-// Nested references stay shared, and callers stop after CanAttempt returns
-// false because the embedded operations are unconfigured. Handler construction
-// uses this probe's separate Execute method for unified execution.
-func (p *openAITextEntryProbe) Execution(_ *gin.Context, call OpenAITextCall) textflow.ResponsePorts {
-	p.mark("execution")
-	p.call = &call
-	return openAITextNoAttempt{}
-}
-
-// CanAttempt disables upstream selection after the fixture enters shared
-// execution.
-func (openAITextNoAttempt) CanAttempt() bool { return false }
-
 // Read counts attempted fixture reads and delegates to its configured reader.
 func (b *openAITextReadProbe) Read(p []byte) (int, error) { b.reads++; return b.Reader.Read(p) }
 
@@ -2792,7 +2767,7 @@ func (*openAITextReadProbe) Close() error { return nil }
 // preparation. The handler binds this probe's Execute callback, which captures
 // the prepared call and returns an empty execution result; tests can inspect
 // read/order behavior without a platform exchange.
-func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, *OpenAITextHandler, *gin.Context, *httptest.ResponseRecorder, *openAITextReadProbe) {
+func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, *TextHandler, *gin.Context, *httptest.ResponseRecorder, *openAITextReadProbe) {
 	t.Helper()
 	c, w := func() (*gin.Context, *httptest.ResponseRecorder) {
 		w := httptest.NewRecorder()
@@ -2803,8 +2778,8 @@ func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, 
 	reader := &openAITextReadProbe{Reader: strings.NewReader(body)}
 	c.Request.Body = reader
 	c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7, Concurrency: 2})
-	p := &openAITextEntryProbe{openAITextHTTPBackend: openAITextHTTPBackend{}, key: &apikey.APIKey{ID: 9, UserID: 7}, allowed: true, owned: true}
-	h := NewOpenAITextHandler(OpenAITextOptions{MaxBodyBytes: 1024 * 1024, MaxSwitches: 2}, p, p, p)
+	p := &openAITextEntryProbe{textHTTPBackend: textHTTPBackend{}, key: &apikey.APIKey{ID: 9, UserID: 7}, allowed: true, owned: true}
+	h := NewTextHandler(TextOptions{MaxBodyBytes: 1024 * 1024, MaxSwitches: 2}, p, p, p)
 	return p, h, c, w, reader
 }
 
@@ -2814,14 +2789,7 @@ func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, 
 // before later fixture mutation.
 func (p *openAITextEntryProbe) Execute(_ context.Context, in execution.Request, _ upstreamcore.OutputSink) (execution.ExecutionResult, error) {
 	p.mark("execution")
-	proto := protocol.ProtocolOpenAIResponses
-	switch in.Text.Kind {
-	case execution.TextOpenAIChat:
-		proto = protocol.ProtocolOpenAIChatCompletions
-	case execution.TextOpenAIMessages:
-		proto = protocol.ProtocolAnthropicMessages
-	}
-	p.call = &OpenAITextCall{Protocol: proto, Key: in.Funding.Key, Subscription: in.Funding.Subscription, Body: in.Body, ForwardBody: in.AttemptBody, SessionHashBody: in.Text.SessionHashBody, Model: in.Model, ForwardModel: in.Text.ForwardModel, Stream: in.Stream, Mapping: in.Text.Mapping, SessionHash: in.SessionHash, SelectionContext: in.Text.SelectionContext, PreviousResponseID: in.Text.PreviousResponseID, ProviderLayerModel: in.Text.ProviderLayerModel, PromptCacheKey: in.Text.PromptCacheKey, NativeCompactionV2: in.Text.NativeCompactionV2, LegacyCompact: in.Text.LegacyCompact}
+	p.call = &in
 	return execution.ExecutionResult{}, nil
 }
 
@@ -3241,7 +3209,7 @@ func (p *geminiPrefaceBackend) ObserveEndpoint(c *gin.Context, s bool) { p.base.
 
 // Moderate delegates preface input checking with the fixed Gemini protocol
 // spelling.
-func (p *geminiPrefaceBackend) Moderate(c *gin.Context, l *zap.Logger, k *apikey.APIKey, a authctx.AuthSubject, m string, b []byte) *moderation.Decision {
+func (p *geminiPrefaceBackend) Moderate(c *gin.Context, l *zap.Logger, k *apikey.APIKey, a authctx.AuthSubject, _ protocol.ProtocolID, m string, b []byte) *moderation.Decision {
 	return p.base.Moderate(c, l, k, a, "gemini", m, b)
 }
 
@@ -3262,7 +3230,7 @@ func (p *geminiPrefaceBackend) Eligibility(c context.Context, k *apikey.APIKey, 
 
 // Isolate accepts Gemini preface session isolation and returns successful
 // fixture acceptance.
-func (p *geminiPrefaceBackend) Isolate(context.Context, *apikey.APIKey, int64, string) error {
+func (p *geminiPrefaceBackend) Isolate(context.Context, *apikey.APIKey, int64, string, string) error {
 	return nil
 }
 
@@ -3280,39 +3248,12 @@ func (p *geminiPrefaceBackend) Prefetch(c *gin.Context, providerID, groupID int6
 	c.Request = c.Request.WithContext(requeststate.WithPrefetchedStickySession(c.Request.Context(), providerID, groupID))
 }
 
-// DigestChain returns the fixed digest spelling for Gemini preface fixture
-// input.
-func (p *geminiPrefaceBackend) DigestChain(*protocolgemini.GeminiRequest) string { return "digest" }
-
-// PrefixHash returns the fixed prefix identity for Gemini preface fixture
-// lookup.
-func (p *geminiPrefaceBackend) PrefixHash(int64, int64, string, string, string, string) string {
-	return "prefix"
-}
-
-// FindSession reports a fixed existing fixture session and its prior
-// provider/response evidence.
-func (p *geminiPrefaceBackend) FindSession(context.Context, int64, string, string) (string, int64, string, bool) {
-	return "session-id", 87, "previous", true
-}
-
-// DigestSessionKey returns the fixed digest-session fixture identity for
-// supplied input.
-func (p *geminiPrefaceBackend) DigestSessionKey(string, string) string { return "digest-session" }
-
-// BindSticky records fixture session publication and returns a successful bind
-// result.
-func (p *geminiPrefaceBackend) BindSticky(context.Context, *int64, string, int64) error {
-	p.base.events = append(p.base.events, "sticky")
-	return nil
-}
-
 // FailoverObservation accepts Gemini diagnostics without retaining fixture
 // failover observations.
 func (p *geminiPrefaceBackend) FailoverObservation(context.Context, string, map[string]any) {}
 
 // Execute retains the unified request, runs any configured onExecute assertion
-// hook against the incoming execution context, and requires a MessagesOutput
+// hook against the incoming execution context, and requires a TextOutput
 // fixture sink. Another sink returns an error naming its type before output
 // capture; accepted execution records entry in the base fixture.
 func (p *geminiPrefaceBackend) Execute(ctx context.Context, in execution.Request, out upstreamcore.OutputSink) (execution.ExecutionResult, error) {
@@ -3320,7 +3261,7 @@ func (p *geminiPrefaceBackend) Execute(ctx context.Context, in execution.Request
 	if p.onExecute != nil {
 		p.onExecute(ctx, in)
 	}
-	output, ok := out.(*MessagesOutput)
+	output, ok := out.(*TextOutput)
 	if !ok {
 		return execution.ExecutionResult{}, fmt.Errorf("unexpected Gemini output %T", out)
 	}

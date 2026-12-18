@@ -17,7 +17,7 @@
 
 ## 调度输入
 
-调度接收请求的分组、强制平台、客户端模型、映射后模型、endpoint 与媒体意图、协议 transport、OAuth 与 privacy 要求，以及可选的 session 标识。
+文本选号将已准入的路由与本轮排除集交给最终分组的调度器。调度接收请求的分组、强制平台、客户端模型、映射后模型、endpoint 与媒体意图、协议 transport、OAuth 与 privacy 要求，以及可选的 session 标识。
 
 - 优先级唯一来源：`providers.priority`。`provider_groups` 仅记录成员关系，没有分组内独立优先级。
 - 候选桶划分：平台为空的 `single` bucket 包含 11 类平台的全部组内提供商，供普通请求读取平台无关快照；指定平台的 bucket 用于专用入口或明确能力选择。
@@ -151,7 +151,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | --- | --- | --- |
 | 调度快照与状态 | `sched:v7:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
-| API Key 认证缓存 | 版本 `55`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
+| API Key 认证缓存 | 版本 `56`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 
 ### 轻量快照与字段约束
 
