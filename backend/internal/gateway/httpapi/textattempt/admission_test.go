@@ -11,11 +11,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -127,7 +126,7 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 	require.Zero(t, scheduleReports)
 
 	c.Set(gatewayhttp.OpsUpstreamStatusCodeKey, int64(http.StatusBadGateway))
-	failover502 := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+	failover502 := &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
 	report(failover502)
 	report(failover502)
 	require.Equal(t, 1, scheduleReports)
@@ -144,7 +143,7 @@ func TestHandledErrorClosesTextReplay(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	gatewayhttp.MarkResponseCommitted(c)
 	b := &textSession{source: protocol.ProtocolOpenAIResponses, c: c, reqLog: zap.NewNop(), streamStarted: new(bool), provider: gatewayprovider.NewExecutionProvider(&provider.Record{ID: 42}), writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c)}
-	failure := &forwardcore.UpstreamFailoverError{StatusCode: 503, SafeToFailoverAfterWrite: true}
-	require.False(t, b.RetryReady(&textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}))
+	failure := &failover.UpstreamFailoverError{StatusCode: 503, SafeToFailoverAfterWrite: true}
+	require.False(t, b.RetryReady(&failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}))
 	require.Empty(t, rec.Body.String())
 }

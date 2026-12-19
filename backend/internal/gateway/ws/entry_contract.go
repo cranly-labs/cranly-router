@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -221,7 +221,7 @@ type EntryTarget interface {
 	// pricing-time data for background settlement. It returns a prepared
 	// completion input whose referenced source values must remain valid until
 	// capture is complete.
-	PrepareCompletion(context.Context, *forward.OpenAIResult, TurnCapture, string, routing.GroupMappingResult, []byte, bool) *completion.Input
+	PrepareCompletion(context.Context, *gatewayexecution.Observation, TurnCapture, string, routing.GroupMappingResult, []byte, bool) *completion.Input
 	// BeginPreemption optionally registers ownership for the selected provider and
 	// request session. When armed is true, RunEntry adopts the returned context
 	// and invokes cleanup on connection exit, retaining that registration through
@@ -248,7 +248,7 @@ type EntryCompletion interface {
 	// Record settles and records prepared turn input with the supplied background
 	// context. The boolean selects OpenAI mode; the shared recorder can route
 	// captured native usage through its alternate pricing path.
-	Record(context.Context, *completion.Input, bool) error
+	Record(context.Context, *completion.Input) error
 }
 
 // EntryPorts supplies HTTP and application operations required by upgraded
@@ -446,7 +446,7 @@ type EntryPorts interface {
 	// count to select submission policy. The task already holds its logical
 	// request context and completion input; submission may choose an inline path
 	// under its configured pool policy.
-	SubmitCompletion(context.Context, *forward.OpenAIResult, func(context.Context))
+	SubmitCompletion(context.Context, *gatewayexecution.Observation, func(context.Context))
 }
 
 // EntryField identifies a log key and one typed value for the entry logger.

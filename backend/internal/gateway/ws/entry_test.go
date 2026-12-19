@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
@@ -416,7 +416,7 @@ func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, first []b
 	}
 
 	if p.mode == "local_warmup" {
-		hooks.AfterTurn(TurnCapture{Turn: 1, Result: &forward.OpenAIResult{LocalWarmup: true, RequestID: "resp_warmup"}})
+		hooks.AfterTurn(TurnCapture{Turn: 1, Result: &gatewayexecution.Observation{ConversationResult: gatewayexecution.ConversationResult{LocalWarmup: true}, RequestID: "resp_warmup"}})
 		require.Zero(p.t, p.active)
 		return nil
 	}
@@ -430,7 +430,7 @@ func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, first []b
 	turnOneCapture := TurnCapture{Turn: 1}
 	if p.mode == "persistent_revoked" {
 		turnOneCapture.RequestBody = first
-		turnOneCapture.Result = &forward.OpenAIResult{LocalWarmup: true, RequestID: "resp_1"}
+		turnOneCapture.Result = &gatewayexecution.Observation{ConversationResult: gatewayexecution.ConversationResult{LocalWarmup: true}, RequestID: "resp_1"}
 	}
 	hooks.AfterTurn(turnOneCapture)
 	require.Zero(p.t, p.active, "空闲连接应释放 Key 槽")
@@ -499,7 +499,7 @@ func TestEntryClientDisconnectKeepsUpstream(t *testing.T) {
 // The returned slot is acquired with a no-op cleanup, matching the base fixture's
 // admission behavior while capturing the actual selection context.
 func (p *imageSelectionEntry) Select(ctx context.Context, _ string, _ string, _ string, _ map[int64]struct{}, _ bool, _ bool, _ string) (*EntrySelection, EntryDecision, error) {
-	requirements := media.ResponsesImageSelectionFromContext(ctx)
+	requirements := gatewayimage.ResponsesImageSelectionFromContext(ctx)
 	require.Equal(p.t, []string{"canvas"}, requirements.Models)
 	require.True(p.t, requirements.Codex)
 	p.selected = routing.ModelAttributesFromContext(ctx)

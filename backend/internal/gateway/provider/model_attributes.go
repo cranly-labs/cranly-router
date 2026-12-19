@@ -11,7 +11,7 @@ import (
 	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -333,6 +333,9 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		OmitStoreAndInclude: platform == "grok" && upstream == protocol.ProtocolOpenAIResponses,
 		AllowBillingHeader:  upstream == protocol.ProtocolQoderChat,
 		PlaceholderToken:    placeholderToken,
+
+		GoogleSearchStandaloneOnly: upstream == protocol.ProtocolGeminiGenerateContent && platform == providercore.PlatformGemini && googleSearchStandaloneOnly(target, shortModel),
+		PreserveSearchToolMode:     upstream == protocol.ProtocolGeminiGenerateContent && (platform == providercore.PlatformAntigravity || platform == providercore.PlatformOpenCode),
 	}
 }
 
@@ -433,6 +436,37 @@ func PrepareNativeReplayWithResolution(
 		}
 	}
 	return rewritten, losses, err
+}
+
+// googleSearchStandaloneOnly applies the account override before considering
+// the mapped Google model. Relay aliases do not identify an official generation.
+// @project-doc docs/interfaces/gemini_upstream.md#gemini_mixed_tools
+func googleSearchStandaloneOnly(target *ExecutionProvider, model string) bool {
+	if target != nil {
+		if !target.Record.IsGeminiMixedToolsEnabled() {
+			return true
+		}
+		if target.Record.IsGeminiThirdPartyProvider() {
+			return false
+		}
+	}
+	version, ok := strings.CutPrefix(model, "gemini-")
+	if !ok {
+		return false
+	}
+	version, _, _ = strings.Cut(version, "-")
+	major, minor, hasMinor := strings.Cut(version, ".")
+	switch major {
+	case "1":
+		return true
+	case "2":
+		if !hasMinor {
+			return true
+		}
+		n, err := strconv.ParseUint(minor, 10, 32)
+		return err == nil && n <= 5
+	}
+	return false
 }
 
 // conversionTools selects the native ToolSupport bitmask for upstream from
@@ -704,11 +738,10 @@ func ApplyModelAttributeParameters(body []byte, result modelrules.Resolution) ([
 		inboundAnthropicEffort = mapped
 	}
 	remove := append([]string(nil), result.Rules.DropFields...)
-	if value := result.Attributes.Temperature; value != nil && !*value {
-		remove = append(remove, "temperature")
-	}
-	if value := result.Attributes.TopP; value != nil && !*value {
-		remove = append(remove, "top_p")
+	for _, field := range []string{"temperature", "top_p"} {
+		if !result.AllowsSampling(field) {
+			remove = append(remove, field)
+		}
 	}
 	// Output clamping belongs to the final resolved route, after conditional
 	// attributes have selected their restrictions; the Ollama helper retains bytes on declined edits.
@@ -1140,7 +1173,7 @@ func ValidateResponsesImageModels(ctx context.Context, value *ExecutionProvider,
 // image identity and validates its output capability. Text-driver names never
 // supply a billing hint; a native tool without a model uses its registered
 // default, which undergoes the same route attribute validation.
-func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider, body []byte, service *routing.ModelAttributeService) (media.OpenAIResponsesImageBillingConfig, error) {
+func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider, body []byte, service *routing.ModelAttributeService) (gatewayimage.OpenAIResponsesImageBillingConfig, error) {
 	if routing.ModelAttributesFromContext(ctx) == nil {
 		ctx = routing.WithModelAttributes(ctx, service)
 	}
@@ -1148,7 +1181,7 @@ func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider,
 	if value != nil && value.Route.Protocol() != "" {
 		protocol = string(value.Route.Protocol())
 	}
-	models := media.ResponsesImageModels(body)
+	models := gatewayimage.ResponsesImageModels(body)
 	confirmed := ""
 	if value != nil && value.Capabilities != nil && value.Capabilities.Attributes.OutputOnly("image") {
 		confirmed = value.Capabilities.Target.Model
@@ -1158,13 +1191,13 @@ func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider,
 			var err error
 			confirmed, err = DefaultImageToolModel(ctx, value)
 			if err != nil {
-				return media.OpenAIResponsesImageBillingConfig{}, err
+				return gatewayimage.OpenAIResponsesImageBillingConfig{}, err
 			}
 		}
 		models[0] = confirmed
 	}
 	if err := ValidateResponsesImageModels(ctx, value, models, service, protocol); err != nil {
-		return media.OpenAIResponsesImageBillingConfig{}, err
+		return gatewayimage.OpenAIResponsesImageBillingConfig{}, err
 	}
 	config, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(body, confirmed)
 	if err != nil || config.Model == "" {

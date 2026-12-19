@@ -11,10 +11,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayembedding "github.com/TokenFlux/TokenRouter/internal/gateway/embedding"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -94,7 +95,7 @@ func (p *embeddingRequestAdapter) AcquireEmbedding(_ context.Context, _ provider
 // flag and status for the loop; ordinary errors keep their direct value.
 // Callers perform selection and acquisition first and keep the shared request
 // body stable through forwarding.
-func (p *embeddingRequestAdapter) ForwardEmbedding(ctx context.Context, _ providercore.ProviderSnapshot, body []byte) gatewaymedia.EmbeddingOutcome {
+func (p *embeddingRequestAdapter) ForwardEmbedding(ctx context.Context, _ providercore.ProviderSnapshot, body []byte) gatewayembedding.EmbeddingOutcome {
 	selected := telemetry.RequestProvider(p.c.Request.Context())
 	ctx = telemetry.WithRequestProvider(ctx, selected.ProviderID, selected.Header)
 	forwardBody := body
@@ -105,8 +106,8 @@ func (p *embeddingRequestAdapter) ForwardEmbedding(ctx context.Context, _ provid
 	}
 	size := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
 	result, err := p.h.bindings.Platform.Embeddings(ctx, p.c, p.selection.Provider, forwardBody, "")
-	outcome := gatewaymedia.EmbeddingOutcome{Result: embeddingResultView(result), Err: err, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != size}
-	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+	outcome := gatewayembedding.EmbeddingOutcome{Result: embeddingResultView(result), Err: err, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != size}
+	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		outcome.Failover = true
 		outcome.StatusCode = failure.StatusCode
 	}
@@ -117,7 +118,7 @@ func (p *embeddingRequestAdapter) ForwardEmbedding(ctx context.Context, _ provid
 // using model observations from its converted result. Client cancellations skip
 // failed feedback; remaining successes pass no error and failures retain the
 // supplied error for the scheduler after provider capacity has been released.
-func (p *embeddingRequestAdapter) ReportEmbedding(ctx context.Context, _ providercore.ProviderSnapshot, result *gatewaymedia.EmbeddingResult, success bool, err error) {
+func (p *embeddingRequestAdapter) ReportEmbedding(ctx context.Context, _ providercore.ProviderSnapshot, result *gatewayembedding.EmbeddingResult, success bool, err error) {
 	// Skip negative scheduler feedback when request cancellation ended the attempt
 	// so disconnected clients never degrade healthy Embeddings providers.
 	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
@@ -152,7 +153,7 @@ func (p *embeddingRequestAdapter) ClientGone() bool { return gatewayhttp.Failove
 // values. Routing and response durations are converted to whole milliseconds
 // for their separate Ops fields, while failure logs retain stage and provider
 // identity.
-func (p *embeddingRequestAdapter) ObserveEmbedding(event gatewaymedia.EmbeddingEvent) {
+func (p *embeddingRequestAdapter) ObserveEmbedding(event gatewayembedding.EmbeddingEvent) {
 	switch event.Kind {
 	case "selected":
 		gatewayhttp.SetOpsSelectedProvider(p.c, event.Provider)
@@ -194,7 +195,7 @@ func (p *embeddingRequestAdapter) ObserveEmbedding(event gatewaymedia.EmbeddingE
 // error only before writer output changes, then log the selected provider and
 // error. The factory supplies usable logger and stream-state pointers for those
 // failure paths.
-func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure) {
+func (p *embeddingRequestAdapter) renderFailure(f *gatewayembedding.EmbeddingFailure) {
 	if f == nil {
 		return
 	}
@@ -211,7 +212,7 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, cls.Status, cls.ErrType, cls.Message)
 			return
 		}
-		if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](f.Outcome.Err); ok {
+		if failure, ok := errors.AsType[*failover.UpstreamFailoverError](f.Outcome.Err); ok {
 			p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, failure, false)
 		} else {
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, http.StatusBadGateway, "api_error", "Upstream request failed")
@@ -223,7 +224,7 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure
 		}
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, cls.Status, cls.ErrType, cls.Message)
 	case "exhausted":
-		if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](f.Outcome.Err); ok {
+		if failure, ok := errors.AsType[*failover.UpstreamFailoverError](f.Outcome.Err); ok {
 			p.h.bindings.Common.Support.HandleFailoverExhausted(p.c, failure, f.Outcome.OutputChanged)
 		}
 	case "forward":
@@ -246,11 +247,12 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure
 // duration into media observations. Nil input returns nil; upstream headers
 // and their value slices are cloned so the result can be retained
 // independently.
-func embeddingResultView(result *forwardcore.OpenAIResult) *gatewaymedia.EmbeddingResult {
+func embeddingResultView(result *gatewayexecution.Observation) *gatewayembedding.EmbeddingResult {
 	if result == nil {
 		return nil
 	}
-	return &gatewaymedia.EmbeddingResult{
+	return &gatewayembedding.EmbeddingResult{
+		UsageState:     result.UsageState,
 		RequestAttempt: result.RequestAttempt,
 		RequestID:      result.RequestID,
 		Model:          result.Model,
@@ -266,16 +268,15 @@ func embeddingResultView(result *forwardcore.OpenAIResult) *gatewaymedia.Embeddi
 // fields used for scheduling and completion. Nil input returns nil; upstream
 // headers are cloned while model, usage and timing values remain scalar
 // copies.
-func legacyEmbeddingResult(result *gatewaymedia.EmbeddingResult) *forwardcore.OpenAIResult {
+func legacyEmbeddingResult(result *gatewayembedding.EmbeddingResult) *gatewayexecution.Observation {
 	if result == nil {
 		return nil
 	}
-	return &forwardcore.OpenAIResult{
+	return &gatewayexecution.Observation{
+		UsageState:      result.UsageState,
 		RequestAttempt:  result.RequestAttempt,
 		RequestID:       result.RequestID,
-		Model:           result.Model,
-		BillingModel:    result.BillingModel,
-		UpstreamModel:   result.UpstreamModel,
+		ModelIdentity:   gatewayexecution.ModelIdentity{Model: result.Model, BillingModel: result.BillingModel, UpstreamModel: result.UpstreamModel},
 		UpstreamHeaders: http.Header(result.Headers).Clone(),
 		Usage:           result.Usage,
 		Duration:        result.Duration,
@@ -292,7 +293,7 @@ func legacyEmbeddingResult(result *gatewaymedia.EmbeddingResult) *forwardcore.Op
 // with recorder and logger, so recording after request exit does not read Gin
 // or mutable selection state. Embeddings contributes no image count, and
 // submission follows the Runtime's ordinary completion policy.
-func (p *embeddingRequestAdapter) CompleteEmbedding(_ context.Context, _ providercore.ProviderSnapshot, value *gatewaymedia.EmbeddingResult) {
+func (p *embeddingRequestAdapter) CompleteEmbedding(_ context.Context, _ providercore.ProviderSnapshot, value *gatewayembedding.EmbeddingResult) {
 	c, h, apiKey, provider := p.c, p.h, p.apiKey, p.selection.Provider
 	result := legacyEmbeddingResult(value)
 	userAgent := c.GetHeader("User-Agent")
@@ -311,7 +312,7 @@ func (p *embeddingRequestAdapter) CompleteEmbedding(_ context.Context, _ provide
 	// Capture is complete before submission. The worker closes over recording
 	// values and its logger, keeping HTTP context reads on the request goroutine.
 	h.submitOpenAIUsageRecordTask(c, result, func(ctx context.Context) {
-		if err := completionRecorder.Record(ctx, completionInput, true); err != nil {
+		if err := completionRecorder.Record(ctx, completionInput); err != nil {
 			completionLog.Error("openai_embeddings.record_usage_failed", zap.Error(err))
 		}
 	})

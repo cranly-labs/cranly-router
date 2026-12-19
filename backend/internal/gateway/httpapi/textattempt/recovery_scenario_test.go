@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,16 +16,16 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -67,7 +68,7 @@ func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer svc.Stop()
-	failure := &forward.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"capacity"}}`)}
+	failure := &failover.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"capacity"}}`)}
 	if svc.MatchRule("antigravity", 503, failure.ResponseBody) == nil {
 		t.Fatal("setup")
 	}
@@ -77,7 +78,7 @@ func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
 		s := &textSession{bindings: Bindings{Support: &attemptsupport.Support{Rules: svc}}, source: protocol.ProtocolAnthropicMessages, c: c, reqLog: zap.NewNop(), streamStarted: new(bool)}
-		s.Exhausted(&text.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()})
+		s.Exhausted(&failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()})
 		require.Equal(t, 429, rec.Code)
 		require.Contains(t, rec.Body.String(), "custom-review")
 		require.True(t, c.GetBool(gatewayhttp.OpsSkipSLAPassthroughKey))
@@ -128,20 +129,20 @@ func testProviderDisappearsDuringRetry(t *testing.T, mode routing.GroupScheduler
 	rt := New(Bindings{
 		Sessions:  SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt},
 		Selection: SelectionPorts{SelectText: choices.SelectText},
-		Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
+		Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 			attempts = append(attempts, p.Record.ID)
 			if p.Record.ID == 1 {
-				return nil, &forward.UpstreamFailoverError{StatusCode: 502}
+				return nil, &failover.UpstreamFailoverError{StatusCode: 502}
 			}
 			if p.Record.ID == 2 {
 				repo.providers = repo.providers[2:]
-				return nil, &forward.UpstreamFailoverError{StatusCode: 502, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}
+				return nil, &failover.UpstreamFailoverError{StatusCode: 502, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}
 			}
-			return &forward.OpenAIResult{Model: "claude-test"}, nil
+			return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "claude-test"}}, nil
 		}},
 	})
 	s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "user-session"}
-	out, err := text.Run(text.Options{MaxSwitches: budget}, s)
+	out, err := conversation.Run(conversation.Options{MaxSwitches: budget}, s)
 	if budget == 2 {
 		require.NoError(t, err)
 		require.Equal(t, []int64{1, 2, 3}, attempts)
@@ -171,11 +172,11 @@ func TestRecoveryMessageCapabilityFailure(t *testing.T) {
 }
 
 func TestRecoveryRateLimitPermitsIndependentProviderPool(t *testing.T) {
-	s := failover.NewFailoverState[*text.AttemptFailure](10)
+	s := failover.NewFailoverState[*failover.AttemptFailure](10)
 	a := failover.Recovery{ProviderID: 1}
 	b := failover.Recovery{ProviderID: 2, RetryLimit: 3}
-	first := s.Recover(t.Context(), nil, a, &text.AttemptFailure{Cause: errors.New("quota"), Policy: &failover.FailureInfo{StatusCode: 429, RetryNext: true}})
-	second := s.Recover(t.Context(), nil, b, &text.AttemptFailure{Cause: errors.New("unavailable"), Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}})
+	first := s.Recover(t.Context(), nil, a, &failover.AttemptFailure{Cause: errors.New("quota"), Policy: &failover.FailureInfo{StatusCode: 429, RetryNext: true}})
+	second := s.Recover(t.Context(), nil, b, &failover.AttemptFailure{Cause: errors.New("unavailable"), Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond}})
 	t.Logf("next provider allowed=%v retry after followup allowed=%v switches=%d", first.Action == failover.SwitchProvider, second.Action == failover.RetrySameProvider, s.SwitchCount)
 	if first.Action != failover.SwitchProvider || second.Action != failover.RetrySameProvider || second.ProviderID != 2 {
 		t.Error("unexpected retry sequence")
@@ -240,5 +241,37 @@ func TestRecoveryMessagesImageOnlyModelRejected(t *testing.T) {
 		if rec.Code != 400 {
 			t.Error("typed error baseline changed")
 		}
+	}
+}
+
+func TestRetryAfterSurvivesSelectionExhaustion(t *testing.T) {
+	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+		t.Run(string(mode), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				group := &routing.Group{ID: 91, Hydrated: true, SchedulerType: mode, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
+				p := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Priority: 1, Platform: "anthropic", Type: provider.ProviderTypeAPIKey, Status: provider.StatusActive, Schedulable: true, Concurrency: 2, GroupIDs: []int64{91}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "pool_mode": true, "pool_mode_retry_count": 3}})
+				repo := &recoveryProviders{providers: []gatewayprovider.ExecutionProvider{*p}}
+				choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: selection.Reads{Providers: repo}}, selection.DefaultOptions())
+				ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), protocol.ProtocolAnthropicMessages)
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+				start := time.Now()
+				var calls []time.Duration
+				rt := New(Bindings{Selection: SelectionPorts{SelectText: choices.SelectText}, Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+					calls = append(calls, time.Since(start))
+					if len(calls) == 1 {
+						return nil, &failover.UpstreamFailoverError{StatusCode: 503, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {"30"}}}
+					}
+					return &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "claude-test"}}, nil
+				}}})
+				s := &textSession{bindings: rt.bindings, c: c, source: protocol.ProtocolAnthropicMessages, reqLog: zap.NewNop(), streamStarted: new(bool), apiKey: &apikey.APIKey{ID: 1, Group: group, GroupID: &group.ID}, reqModel: "claude-test", forwardModel: "claude-test", sessionHash: "session"}
+				_, err := conversation.Run(conversation.Options{MaxSwitches: 2}, s)
+				require.Error(t, err)
+				require.Equal(t, []time.Duration{0}, calls)
+				require.Equal(t, "30", rec.Header().Get("Retry-After"))
+				require.Zero(t, time.Since(start))
+			})
+		})
 	}
 }
