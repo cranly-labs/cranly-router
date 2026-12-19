@@ -11,15 +11,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/ops"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -1054,7 +1055,7 @@ func TestOpenAISelectProviderForModelWithExclusions_GroupMappedRestrictionReject
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceGroupMapped,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"gpt-4o"}},
 		},
 		ModelMapping: map[string]string{"gpt-4.1": "o3-mini"},
@@ -1091,7 +1092,7 @@ func TestOpenAISelectProviderForModelWithExclusions_UpstreamRestrictionSkipsDisa
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceUpstream,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"o3-mini"}},
 		},
 	}, map[int64]string{10: capability.PlatformOpenAI}))
@@ -1134,7 +1135,7 @@ func TestOpenAISelectProviderForModelWithExclusions_StickyRestrictedUpstreamFall
 		GroupIDs:           []int64{10},
 		RestrictModels:     true,
 		BillingModelSource: routing.BillingModelSourceUpstream,
-		ModelPricing: []routing.ModelPricingEntry{
+		ModelPricing: []pricing.ModelPricingEntry{
 			{Models: []string{"o3-mini"}},
 		},
 	}, map[int64]string{10: capability.PlatformOpenAI}))
@@ -1191,7 +1192,7 @@ func TestOpenAIGatewayService_SelectProviderForModelWithExclusions_AdvancedGroup
 	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
 		ID: groupID,
 
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
 		Status:        billing.StatusActive,
 		Hydrated:      true,
 	})
@@ -1397,7 +1398,7 @@ func TestOpenAIGatewayService_SelectProviderForModelWithExclusions_UnconfiguredT
 // the exhausted preferred target, protecting inheritance of request-captured
 // quota settings.
 func TestOpenAIGatewayService_SelectProviderForModelWithExclusions_UsesGlobalDefaultThreshold(t *testing.T) {
-	ctx := gatewayprovider.WithQuotaAutoPauseSettings(context.Background(), ops.OpsOpenAIProviderQuotaAutoPauseSettings{DefaultThreshold5h: 0.95})
+	ctx := gatewayprovider.WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold5h: 0.95})
 	primary := gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 35401,
@@ -1429,7 +1430,7 @@ func TestOpenAIGatewayService_SelectProviderForModelWithExclusions_UsesGlobalDef
 // despite the global threshold, protecting per-provider override precedence for
 // that window.
 func TestOpenAIGatewayService_SelectProviderForModelWithExclusions_PerProviderDisableOverridesGlobalDefault(t *testing.T) {
-	ctx := gatewayprovider.WithQuotaAutoPauseSettings(context.Background(), ops.OpsOpenAIProviderQuotaAutoPauseSettings{DefaultThreshold5h: 0.95})
+	ctx := gatewayprovider.WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold5h: 0.95})
 	// High usage and an unset threshold would normally trigger the global pause rule.
 	// The provider disables automatic pausing.
 	primary := gatewayprovider.ExecutionProvider{

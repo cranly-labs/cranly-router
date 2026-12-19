@@ -14,6 +14,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -153,7 +155,7 @@ func TestEstimateBodyTokensSkipsBase64AndExtractsSmallOutputCap(t *testing.T) {
 	body := []byte(`{"model":"claude-opus-5-5","max_tokens":64000,"messages":[{"role":"user","content":[{"type":"text","text":"hello world"},{"type":"image_url","image_url":{"url":"` + imgPayload + `"}}]}]}`)
 	inTokens, maxOut := EstimateBodyTokens(body)
 	require.Less(t, inTokens, 2000)
-	require.GreaterOrEqual(t, inTokens, estimatedTokensPerMediaBlob)
+	require.GreaterOrEqual(t, inTokens, openai.InlineMediaTokens)
 	require.Equal(t, 64000, maxOut)
 
 	smallBody := []byte(`{"model":"gpt-6.2-sol","max_output_tokens":256,"input":"你好世界你好世界"}`)
@@ -513,11 +515,11 @@ func TestChatCostGuardClientDenials(t *testing.T) {
 			settings := billing.NewCostGuardSettingsRuntime(nil, nil)
 			settings.Publish(billing.ChatCostGuardSettings{Enabled: true, EstimateMultiplier: 2, MaxRequestCost: tc.cap, BalanceUnitName: "Credits"})
 			guard := NewChatCostGuard(billing.NewCostHoldManager(store, elig, 0, nil), settings)
-			key := &apikey.APIKey{UserID: 7, User: &apikey.User{ID: 7}, GroupID: new(int64(5)), Group: &routing.Group{ID: 5, RateMultiplier: 2.5}, BillingMode: tc.mode}
+			key := &apikey.APIKey{UserID: 7, User: &identity.User{ID: 7}, GroupID: new(int64(5)), Group: &routing.Group{ID: 5, RateMultiplier: 2.5}, BillingMode: tc.mode}
 			if tc.teamMember {
 				key.TeamID = new(int64(42))
 				key.UserID = 8
-				key.ActorUser = &apikey.User{ID: 8}
+				key.ActorUser = &identity.User{ID: 8}
 			}
 			input := ChatCostGuardInput{RequestID: "test", Key: key, BillingModel: "fixed-price", ResolvedPricing: &pricing.ResolvedPricing{
 				Mode: pricing.BillingModePerRequest, DefaultPerRequestPrice: tc.price, DefaultPerRequestPricePresent: true,

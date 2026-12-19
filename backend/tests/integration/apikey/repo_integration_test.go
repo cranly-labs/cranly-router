@@ -12,7 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
 // API Key reads combine credential rows with owner and routing relationships,
@@ -241,8 +242,8 @@ func (s *APIKeyRepoSuite) TestGetByKeyForAuth_PreservesSelectedGroupFields() {
 		SetName("g-auth-dispatch").
 		SetStatus(billing.StatusActive).
 		SetRateMultiplier(1).
-		SetSchedulerType(string(routing.GroupSchedulerTypeAdvanced)).
-		SetAdvancedSchedulerOverrides(routing.GroupAdvancedSchedulerOverrides{LBTopK: &lbTopK}).
+		SetSchedulerType(string(accessview.GroupSchedulerTypeAdvanced)).
+		SetAdvancedSchedulerOverrides(policy.GroupAdvancedSchedulerOverrides{LBTopK: &lbTopK}).
 		SetForceOpenaiFast(true).
 		SetAllowedProtocols([]protocol.ProtocolID{
 			protocol.ProtocolAnthropicMessages,
@@ -272,7 +273,7 @@ func (s *APIKeyRepoSuite) TestGetByKeyForAuth_PreservesSelectedGroupFields() {
 		protocol.ProtocolOpenAIChatCompletions,
 	}, got.Group.AllowedProtocols)
 	s.Require().Empty(got.Group.DefaultMappedModel)
-	s.Require().Equal(routing.GroupSchedulerTypeAdvanced, got.Group.SchedulerType)
+	s.Require().Equal(accessview.GroupSchedulerTypeAdvanced, got.Group.SchedulerType)
 	s.Require().NotNil(got.Group.AdvancedSchedulerOverrides.LBTopK)
 	s.Require().Equal(4, *got.Group.AdvancedSchedulerOverrides.LBTopK)
 	s.Require().True(got.Group.ForceOpenAIFast)
@@ -292,7 +293,7 @@ func (s *APIKeyRepoSuite) TestUpdate() {
 	s.Require().NoError(s.repo.Create(s.ctx, key))
 
 	key.Name = "Renamed"
-	key.Status = billing.StatusDisabled
+	key.Status = apikey.StatusAPIKeyDisabled
 	err := s.repo.Update(s.ctx, key, apikey.APIKeyUpdateFields{Name: true, Status: true})
 	s.Require().NoError(err, "Update")
 
@@ -301,7 +302,7 @@ func (s *APIKeyRepoSuite) TestUpdate() {
 	s.Require().Equal("sk-update", got.Key, "Update should not change key")
 	s.Require().Equal(user.ID, got.UserID, "Update should not change user_id")
 	s.Require().Equal("Renamed", got.Name)
-	s.Require().Equal(billing.StatusDisabled, got.Status)
+	s.Require().Equal(apikey.StatusAPIKeyDisabled, got.Status)
 }
 
 // TestUpdate_ClearGroupID sets a loaded key group to nil and selects GroupID in
@@ -544,7 +545,7 @@ func (s *APIKeyRepoSuite) TestCRUD_Search_ClearGroupID() {
 	s.Require().Equal(group.ID, got.Group.ID)
 
 	key.Name = "Renamed"
-	key.Status = billing.StatusDisabled
+	key.Status = apikey.StatusAPIKeyDisabled
 	key.GroupID = nil
 	s.Require().NoError(s.repo.Update(s.ctx, key, apikey.APIKeyUpdateFields{Name: true, Status: true, GroupID: true}), "Update")
 
@@ -553,7 +554,7 @@ func (s *APIKeyRepoSuite) TestCRUD_Search_ClearGroupID() {
 	s.Require().Equal("sk-test-1", got2.Key, "Update should not change key")
 	s.Require().Equal(user.ID, got2.UserID, "Update should not change user_id")
 	s.Require().Equal("Renamed", got2.Name)
-	s.Require().Equal(billing.StatusDisabled, got2.Status)
+	s.Require().Equal(apikey.StatusAPIKeyDisabled, got2.Status)
 	s.Require().Nil(got2.GroupID)
 
 	keys, page, err := s.repo.ListByUserID(s.ctx, user.ID, pagination.PaginationParams{Page: 1, PageSize: 10}, apikey.APIKeyListFilters{})
@@ -651,5 +652,5 @@ func (s *APIKeyRepoSuite) TestDeleteWithAudit_RepeatIsIdempotent() {
 // storage record.
 func (s *APIKeyRepoSuite) TestDeleteWithAudit_NotFound() {
 	err := s.repo.DeleteWithAudit(s.ctx, 999999)
-	s.Require().ErrorIs(err, apikey.ErrAPIKeyNotFound)
+	s.Require().ErrorIs(err, billing.ErrAPIKeyNotFound)
 }

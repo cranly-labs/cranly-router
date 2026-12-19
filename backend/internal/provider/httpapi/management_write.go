@@ -156,7 +156,7 @@ func (h *ManagementHandler) Create(c *gin.Context) {
 	}
 	// Normalize the managed request-rate setting before fingerprinting so the
 	// idempotency payload records the same supported value passed to administration.
-	SanitizeExtraBaseRPM(req.Extra)
+	providercore.SanitizeManagedBaseRPM(req.Extra)
 	if err := providercore.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -237,7 +237,7 @@ func (h *ManagementHandler) Duplicate(c *gin.Context) {
 		}{ProviderID: providerID},
 		h.DefaultWriteIdempotencyTTL(),
 		func(ctx context.Context) (any, error) {
-			provider, execErr := h.adminService.DuplicateProvider(ctx, providerID, actorScope, c.GetHeader("Idempotency-Key"))
+			provider, execErr := h.adminService.DuplicateProvider(ctx, providerID, actorScope, c.GetHeader(response.HeaderIdempotencyKey))
 			if execErr != nil {
 				return nil, execErr
 			}
@@ -247,7 +247,7 @@ func (h *ManagementHandler) Duplicate(c *gin.Context) {
 	if err != nil {
 		reason := infraerrors.Reason(err)
 		if reason == infraerrors.Reason(idempotency.ErrIdempotencyInProgress) || reason == infraerrors.Reason(idempotency.ErrIdempotencyStoreUnavail) {
-			recovered, recoverErr := h.adminService.RecoverDuplicateProvider(c.Request.Context(), providerID, actorScope, c.GetHeader("Idempotency-Key"))
+			recovered, recoverErr := h.adminService.RecoverDuplicateProvider(c.Request.Context(), providerID, actorScope, c.GetHeader(response.HeaderIdempotencyKey))
 			if recoverErr != nil {
 				slog.Warn("provider_duplicate_recovery_failed", "provider_id", providerID, "actor_scope", actorScope, "reason", reason, "error", recoverErr)
 			} else if recovered != nil {
@@ -298,7 +298,7 @@ func (h *ManagementHandler) Update(c *gin.Context) {
 	}
 	// Normalize the supplied managed request-rate setting before administration,
 	// whose configuration writes consume an integer value within the supported range.
-	SanitizeExtraBaseRPM(req.Extra)
+	providercore.SanitizeManagedBaseRPM(req.Extra)
 	if err := providercore.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -327,9 +327,3 @@ func (h *ManagementHandler) Update(c *gin.Context) {
 
 	response.Success(c, h.presenter.Present(c.Request.Context(), provider))
 }
-
-// SanitizeExtraBaseRPM mutates the supplied Extra map through provider
-// sanitation. Missing or nil maps are unchanged; supported numeric
-// representations are converted to an integer and clamped between zero and
-// 10000.
-func SanitizeExtraBaseRPM(extra map[string]any) { providercore.SanitizeManagedBaseRPM(extra) }

@@ -5,20 +5,17 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 )
 
 // constants.go shares Codex model profiles across discovery, forwarding and
 // probes. Only the final model name selects a template. Routing, billing and
 // logging keep the original identifier.
 
-const (
-	// CodexUsageProbeModel bypasses provider mappings for OAuth quota discovery.
-	CodexUsageProbeModel = "codex-auto-review"
-
-	// NeutralCodingInstructions avoids attributing an unknown or mixed route
-	// to a specific model or vendor.
-	NeutralCodingInstructions = "You are a coding assistant. Follow the user's instructions and repository guidelines. Inspect relevant files before editing, preserve unrelated changes, and verify your work. Explain changes and any verification limits clearly."
-)
+// NeutralCodingInstructions avoids attributing an unknown or mixed route
+// to a specific model or vendor.
+const NeutralCodingInstructions = "You are a coding assistant. Follow the user's instructions and repository guidelines. Inspect relevant files before editing, preserve unrelated changes, and verify your work. Explain changes and any verification limits clearly."
 
 // These prompts come from openai/codex rust-v0.177.4. The first three files
 // store codex-rs/core/gpt_{5_codex,5_1,5_2}_prompt.md. The remaining files
@@ -69,14 +66,14 @@ var (
 	// Keys are normalized by codexPromptModelID. In particular, the -max
 	// suffix on gpt-5.1-codex-max resolves to the gpt-5.1-codex entry.
 	codexInstructionProfiles = map[string]codexInstructionProfile{
-		CodexUsageProbeModel:  {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"codex-mini-latest":   {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5-codex":         {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.1-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.1-codex-mini":  {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.2-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.3-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
-		"gpt-5.3-codex-spark": {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		clientmeta.CodexAutoReviewModel: {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"codex-mini-latest":             {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5-codex":                   {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.1-codex":                 {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.1-codex-mini":            {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.2-codex":                 {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.3-codex":                 {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.3-codex-spark":           {template: instructionsGPT5Codex, requireOnPassthrough: true},
 
 		"gpt-5.1":             {template: instructionsGPT51},
 		"gpt-5.1-chat-latest": {template: instructionsGPT51},

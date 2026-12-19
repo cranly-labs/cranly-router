@@ -71,15 +71,11 @@ type MessagesCapture struct {
 	RequestBody []byte // original requested reasoning body
 	// APIKeyService is checked for interface presence and is never invoked during
 	// capture; an interface containing a typed nil still records QuotaUpdates=true.
-	APIKeyService QuotaUpdater // supplied Key quota-update capability
+	APIKeyService completion.AuthInvalidator // supplied Key quota-update capability
 
 	// Group mappings resolved by the handler before forwarding.
 	routing.PricingUsageFields
 }
-
-// QuotaUpdater identifies a supplied API Key quota-invalidation capability
-// during completion capture.
-type QuotaUpdater = completion.AuthInvalidator
 
 // OpenAICapture supplies request or WS-turn observations for synchronous
 // completion capture.
@@ -117,8 +113,8 @@ type OpenAICapture struct {
 	PricingAt time.Time
 	// APIKeyService is checked for interface presence and is never invoked during
 	// capture; an interface containing a typed nil still records QuotaUpdates=true.
-	APIKeyService QuotaUpdater // supplied Key quota-update capability
-	CyberBlocked  bool         // request cyber failure marker
+	APIKeyService completion.AuthInvalidator // supplied Key quota-update capability
+	CyberBlocked  bool                       // request cyber failure marker
 	// NativeCompactionV2 reports whether runtime inspection identified native remote compaction v2.
 	NativeCompactionV2 bool // native compaction v2 observation
 	routing.PricingUsageFields
@@ -156,7 +152,7 @@ type CyberCapture struct {
 	RequestPayloadHash string
 	// APIKeyService is checked for interface presence and is never invoked during
 	// capture; an interface containing a typed nil still records QuotaUpdates=true.
-	APIKeyService QuotaUpdater // supplied Key quota-update capability
+	APIKeyService completion.AuthInvalidator // supplied Key quota-update capability
 
 	// NativeCompactionV2 carries the native compaction flag through failure handling.
 	NativeCompactionV2 bool // native compaction v2 observation
@@ -285,14 +281,15 @@ func CaptureOpenAI(ctx context.Context, in *OpenAICapture) *completion.Input {
 }
 
 // RequestIdentity captures context request seeds plus the supplied upstream ID
-// and payload digest. Nil context leaves context seeds empty;
-// telemetry.ClientRequestID and RequestID currently use the same compatibility
-// context key, while upstream/payload stay separate.
+// and payload digest. Nil context leaves context seeds empty; production
+// capture populates both Client and Local from telemetry.RequestID while
+// upstream/payload stay separate.
 func RequestIdentity(ctx context.Context, upstream, payload string) completion.RequestIdentity {
 	out := completion.RequestIdentity{Upstream: upstream, PayloadHash: payload}
 	if ctx != nil {
-		out.Client, _ = ctx.Value(telemetry.ClientRequestID).(string)
-		out.Local, _ = ctx.Value(telemetry.RequestID).(string)
+		requestID, _ := ctx.Value(telemetry.RequestID).(string)
+		out.Client = requestID
+		out.Local = requestID
 	}
 	return out
 }

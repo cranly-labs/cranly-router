@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -89,7 +90,7 @@ func TestImageReceiptProjection(t *testing.T) {
 func TestImageReceiptUsagePresence(t *testing.T) {
 	for _, reported := range []bool{false, true} {
 		var diag AttemptDiagnostics
-		diag.acceptImage(upstream.ImageOutput{Bytes: []byte("img"), Mime: "image/png"}, images.Item{}, 0)
+		diag.acceptImage(images.Output{Bytes: []byte("img"), Mime: "image/png"}, images.Item{}, 0)
 		diag.observeImagesResult(upstream.AttemptResult{ObservedImages: 1, HasUsage: reported})
 		require.Equal(t, reported, diag.creativeUsage().HasUsage)
 		require.Equal(t, reported, diag.Response.Usage != nil)
@@ -131,7 +132,7 @@ func TestImageReceiptDownloadFailure(t *testing.T) {
 // HTTP disabled. It returns the validated URL or the validation error to the
 // image download path.
 func (creativeDownloadRequests) ValidateBaseURL(raw string) (string, error) {
-	return egress.ValidateURLFormat(raw, false)
+	return urlpolicy.ValidateURLFormat(raw, false)
 }
 
 // ImagesURL rejects generation URL lookup by panicking when invoked. Download

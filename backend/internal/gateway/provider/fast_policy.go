@@ -12,7 +12,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -137,7 +139,7 @@ func SupportsFastMode(ctx context.Context, resolver *billing.PriceResolver, mode
 // resolveFastModePricing reads the effective price for the admitted group and
 // ingress model. An absent context, group ID, or price resolver leaves pricing
 // unavailable for forced acceleration.
-func resolveFastModePricing(ctx context.Context, resolver *billing.PriceResolver, model string) *billing.ResolvedPricing {
+func resolveFastModePricing(ctx context.Context, resolver *billing.PriceResolver, model string) *pricing.ResolvedPricing {
 	if ctx == nil || resolver == nil {
 		return nil
 	}
@@ -247,10 +249,10 @@ func ApplyAnthropicOutboundPolicy(
 	filterSet := policy.FilterSet
 	if APIKeyFastModePolicy(ctx) == apikey.APIKeyFastModePolicyForceOff {
 		if filterSet == nil {
-			filterSet = map[string]struct{}{claude.BetaFastMode: {}}
+			filterSet = map[string]struct{}{anthropic.BetaFastMode: {}}
 		} else {
 			filterSet = maps.Clone(filterSet)
-			filterSet[claude.BetaFastMode] = struct{}{}
+			filterSet[anthropic.BetaFastMode] = struct{}{}
 		}
 	}
 	if len(filterSet) > 0 {
@@ -335,12 +337,12 @@ func ApplyAnthropicFastMode(
 	groupPolicy := GroupAnthropicSettings(ctx).FastPolicy
 	keyPolicy := APIKeyFastModePolicy(ctx)
 	betaHeader, hasBeta := joinAnthropicBetaHeaders(headers)
-	fastRequested := claude.HasFastSpeed(body) || claude.ContainsBetaToken(betaHeader, claude.BetaFastMode)
+	fastRequested := claude.HasFastSpeed(body) || claude.ContainsBetaToken(betaHeader, anthropic.BetaFastMode)
 
 	if groupPolicy == routing.GroupAnthropicFastPolicyBlock {
 		if fastRequested ||
 			(keyPolicy == apikey.APIKeyFastModePolicyForceOn && SupportsAnthropicFastMode(ctx, resolver, provider, model)) {
-			return body, headers, &claude.BetaBlockedError{Message: "beta feature " + claude.BetaFastMode + " is not allowed"}
+			return body, headers, &claude.BetaBlockedError{Message: "beta feature " + anthropic.BetaFastMode + " is not allowed"}
 		}
 		return body, headers, nil
 	}
@@ -360,7 +362,7 @@ func ApplyAnthropicFastMode(
 		// Keep the caller's header map intact while removing Fast beta signaling;
 		// the returned body and cloned headers carry the strip decision together.
 		cloned := headers.Clone()
-		fastOnly := map[string]struct{}{claude.BetaFastMode: {}}
+		fastOnly := map[string]struct{}{anthropic.BetaFastMode: {}}
 		stripped := claude.StripBetaTokensWithSet(betaHeader, fastOnly)
 		deleteAnthropicBetaHeaders(cloned)
 		if stripped != "" {
@@ -389,7 +391,7 @@ func ApplyAnthropicFastMode(
 		// using cloned headers so caller-held request headers retain their existing values.
 		cloned := headers.Clone()
 		deleteAnthropicBetaHeaders(cloned)
-		claude.SetHeaderRaw(cloned, "anthropic-beta", addAnthropicBetaToken(betaHeader, claude.BetaFastMode))
+		claude.SetHeaderRaw(cloned, "anthropic-beta", addAnthropicBetaToken(betaHeader, anthropic.BetaFastMode))
 		return updated, cloned, nil
 	}
 
