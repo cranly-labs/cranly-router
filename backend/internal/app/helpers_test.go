@@ -202,9 +202,8 @@ type fixtureRetryStore struct {
 // gatewayHTTPFixtureInput supplies mutable handler dependencies and
 // provider-switch options for HTTP tests.
 type gatewayHTTPFixtureInput struct {
-	Cooldown       *providercore.RetryCooldown
-	Auxiliary      *gatewayhttp.OpenAIAuxiliary
-	NativeRecorder *completion.Recorder
+	Cooldown  *providercore.RetryCooldown
+	Auxiliary *gatewayhttp.OpenAIAuxiliary
 
 	// Request credential execution component.
 	Credentials *gatewayhttp.RequestCredentialExecutor
@@ -548,6 +547,12 @@ type opsErrorLogJob struct {
 	entry *opscore.OpsInsertErrorLogInput // sanitized error-log input
 }
 
+// opsErrorLogQueueHealth records serial submission counters for
+// captureOpsErrorQueue fixtures.
+type opsErrorLogQueueHealth struct {
+	Length, Enqueued, Dropped, Sanitized int64
+}
+
 // captureOpsErrorQueue captures sanitized Ops submissions and admission
 // counters for serial test assertions.
 type captureOpsErrorQueue struct {
@@ -555,7 +560,7 @@ type captureOpsErrorQueue struct {
 	// sanitized inputs. Reading jobs does not decrement health.Length, and
 	// tests submit and inspect this unsynchronized fixture serially.
 	// Accumulated queue admission counters.
-	health opscore.ErrorLogQueueHealth
+	health opsErrorLogQueueHealth
 	// jobs carries sanitized input pointers with their Ops service; Enqueue
 	// uses nonblocking sends and the fixture leaves this channel open for
 	// assertions.
@@ -650,8 +655,6 @@ type routeTestAdminHandlers struct {
 	ContentModeration *routemoderation.ContentModerationHandler
 	// Usage dashboard administration routes.
 	Dashboard *routeusageadmin.DashboardHandler
-	// Data maintenance administration routes.
-	DataManagement *routebackup.DataManagementHandler
 	// Error policy administration routes.
 	ErrorPassthrough *gatewayhttp.ErrorPassthroughHandler
 	// Gemini OAuth administration routes.
@@ -1425,7 +1428,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options := textOptions(input.Config)
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
-		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability)
+		attempts := provideTextAttemptBindings(common, input.Choices, input.Generic, unified, input.Availability)
 		executor := conversation.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), conversation.Options{MaxSwitches: input.MaxSwitches, Observe: telemetry.Failover})
 		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
@@ -1582,7 +1585,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	bindings := gatewayhttp.TextBindings{Resources: resources, Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}, PlanRoute: plan, ClientVersions: settings.GetClaudeCodeVersionBounds, Funding: funding, IsolateSession: messageSessionIsolation(source.Cache)}
 	unified := &gatewayhttp.UnifiedTextExecutor{Anthropic: messages}
 	transport := provideTransportBindings(nil, nil, resources, nil, nil, nil, GatewayCompletionRecorders{OpenAI: source.Recorder}, nil, availability, nil, unified)
-	b := provideTextAttemptBindings(transport, GatewayCompletionRecorders{}, nil, choices, unified, availability)
+	b := provideTextAttemptBindings(transport, nil, choices, unified, availability)
 	b.Selection.SelectText = func(ctx context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 		target, err := choices.SelectProviderWithLoadAwareness(ctx, in.GroupID, in.SessionHash, in.RequestedModel, in.Excluded)
 		return target, scheduler.PlatformDecision{}, err
@@ -1727,7 +1730,7 @@ func (f *fakeGroupRepo) Update(context.Context, *routing.Group) error { return n
 func (f *fakeGroupRepo) Delete(context.Context, int64) error { return nil }
 
 // DeleteCascade returns no affected IDs and leaves the stored group available.
-func (f *fakeGroupRepo) DeleteCascade(context.Context, int64) ([]int64, error) { return nil, nil }
+func (f *fakeGroupRepo) DeleteCascade(context.Context, int64) error { return nil }
 
 // List returns no group records, pagination metadata, or repository error.
 func (f *fakeGroupRepo) List(context.Context, pagination.PaginationParams) ([]routing.Group, *pagination.PaginationResult, error) {
@@ -1905,16 +1908,16 @@ func newHTTPModeration(t *testing.T, settings moderation.SettingRepository, repo
 	// begins.
 	t.Cleanup(background.Wait)
 	core := moderation.NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, moderation.Runtime{
-		Audit:         moderationadapter.NewAuditClient(),
-		SnapshotMedia: moderationadapter.SnapshotMedia,
-		Background:    func(_ string, fn func()) bool { background.Go(fn); return true },
-		CyberText:     openai.IsOpenAICyberWarningText,
-		CyberPolicy:   openai.DetectOpenAICyberPolicy,
-		MissingRow:    func(err error) bool { return errors.Is(err, sql.ErrNoRows) },
-		MissingUser:   func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
+		Audit:                  moderationadapter.NewAuditClient(),
+		SnapshotMediaWithProxy: moderationadapter.SnapshotMediaWithProxy,
+		Background:             func(_ string, fn func()) bool { background.Go(fn); return true },
+		CyberText:              openai.IsOpenAICyberWarningText,
+		CyberPolicy:            openai.DetectOpenAICyberPolicy,
+		MissingRow:             func(err error) bool { return errors.Is(err, sql.ErrNoRows) },
+		MissingUser:            func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
 	})
 	t.Cleanup(func() {
-		if err := core.Stop(); err != nil {
+		if err := core.StopContext(context.Background()); err != nil {
 			t.Errorf("停止审核运行时: %v", err)
 		}
 	})
@@ -2730,6 +2733,8 @@ func newGrokCredentialFailoverHandler(t *testing.T, mode string) (*gatewayHTTPEn
 				protocolcore.ProtocolAnthropicMessages,
 				protocolcore.ProtocolOpenAIResponses,
 				protocolcore.ProtocolOpenAIChatCompletions,
+				protocolcore.ProtocolImagesGenerations,
+				protocolcore.ProtocolImagesEdits,
 			},
 		},
 	}
@@ -3612,15 +3617,15 @@ func RegisterAdminRoutes(
 
 		registerPromoCodeRoutes(admin, h)
 
-		registerSettingsRoutes(admin, h)
+		registerSettingsRoutes(admin, h, stepUpAuth)
 
-		registerDataManagementRoutes(admin, h, stepUpAuth)
+		routebackup.RegisterDataManagementRoutes(admin)
 
 		registerBackupRoutes(admin, h, stepUpAuth)
 
 		registerOpsRoutes(admin, h)
 
-		registerSystemRoutes(admin, h)
+		registerSystemRoutes(admin, h, stepUpAuth)
 
 		registerSubscriptionRoutes(admin, h)
 
@@ -3783,12 +3788,6 @@ func registerPromoCodeRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 	routepromotion.RegisterPromoCodeRoutes(admin, h.Admin.Promo)
 }
 
-// registerDataManagementRoutes mounts data administration with the fixture
-// receiver and converted step-up middleware.
-func registerDataManagementRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAuth routeidentity.StepUpAuthMiddleware) {
-	routebackup.RegisterDataManagementRoutes(admin, h.Admin.DataManagement, gin.HandlerFunc(stepUpAuth))
-}
-
 // registerBackupRoutes mounts backup administration with the fixture receiver
 // and converted step-up middleware.
 func registerBackupRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAuth routeidentity.StepUpAuthMiddleware) {
@@ -3797,8 +3796,8 @@ func registerBackupRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAu
 
 // registerSystemRoutes mounts system administration endpoints using the fixture
 // receiver.
-func registerSystemRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
-	routeops.RegisterSystemRoutes(admin, h.Admin.System)
+func registerSystemRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAuth routeidentity.StepUpAuthMiddleware) {
+	routeops.RegisterSystemRoutes(admin, h.Admin.System, gin.HandlerFunc(stepUpAuth))
 }
 
 // registerSubscriptionRoutes mounts subscription administration using the
@@ -3853,9 +3852,9 @@ func registerPricingConfigRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 // plus the fixture's notification and search handlers. These registrations
 // support route inventory assertions; their receivers require real dependencies
 // for successful settings operations.
-func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
+func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUpAuth routeidentity.StepUpAuthMiddleware) {
 	group := admin.Group("/settings")
-	routesettings.RegisterSettingsSettingsRoutes(group, &routesettings.Handler{}, &routesettings.PreAggregationHandler{})
+	routesettings.RegisterSettingsSettingsRoutes(group, &routesettings.Handler{}, &routesettings.PreAggregationHandler{}, gin.HandlerFunc(stepUpAuth))
 	routecreative.RegisterCreativeSettingsRoutes(group, &routecreative.SettingsHandler{})
 	routeprovider.RegisterProviderSettingsRoutes(group, &routeprovider.RuntimeSettingsHandler{})
 	serverhttp.RegisterPanelSettingsRoutes(group, &serverhttp.PanelSettingsHandler{})
@@ -5750,7 +5749,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	resources := provideOpenAIHTTPResources(concurrency, cfg)
 	retryCooldown := providercore.NewRetryCooldown(fixtureRetryStore{providerStore}, providercore.RetryCooldownOptions{})
 	endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
-		Cooldown: retryCooldown, Auxiliary: source.Auxiliary, NativeRecorder: recorders.Forward,
+		Cooldown: retryCooldown, Auxiliary: source.Auxiliary,
 
 		Source:       source,
 		Native:       unified,
@@ -5836,13 +5835,13 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 			User:        user,
 			GroupID:     &gid,
 			Group:       grp,
-			BillingMode: apikey.APIKeyBillingModeBalance,
+			BillingMode: billing.APIKeyBillingModeBalance,
 		}
 		// Match the effective Key published by production authorization.
 		c.Set("gateway_effective_key", key)
 		c.Set(string(keyhttp.ContextKeyAPIKey), key)
 		c.Set(string(gatewayhttp.ContextKeyAPIKeyBilling), &billing.APIKeyBillingContext{
-			Mode:      apikey.APIKeyBillingModeBalance,
+			Mode:      billing.APIKeyBillingModeBalance,
 			Source:    "balance",
 			Available: true,
 		})
@@ -7133,7 +7132,7 @@ func (r *protocolLabKeyRepo) GetByKeyForAuth(_ context.Context, credential strin
 		User:        r.user,
 		GroupID:     &gid,
 		Group:       grp,
-		BillingMode: apikey.APIKeyBillingModeBalance,
+		BillingMode: billing.APIKeyBillingModeBalance,
 	}, nil
 }
 

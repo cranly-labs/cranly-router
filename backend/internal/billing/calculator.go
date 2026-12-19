@@ -248,7 +248,7 @@ func (s *Calculator) CalculateCostUnified(input CostInput) (*CostBreakdown, erro
 	// Image charging needs one selected size amount, so update a shallow result
 	// copy and remove its request tiers; per-request selection retains those
 	// tiers.
-	if input.ImageUsage != nil && (resolved.ConfigPricing == nil || resolved.Mode == purepricing.BillingModeImage) {
+	if input.ImageUsage != nil && purepricing.AllowsCatalogCompositeImageFallback(resolved) {
 		if _, custom := purepricing.ConfiguredImageUnitPrice(resolved, input.SizeTier); !custom {
 			model := input.Model
 			if resolved.LookupModel != nil {
@@ -256,7 +256,11 @@ func (s *Calculator) CalculateCostUnified(input CostInput) (*CostBreakdown, erro
 			}
 			raw := s.RawModelPricing(model)
 			if raw != nil && (len(raw.ImagePricesByQuality) > 0 || raw.InputPricePerImage != nil) {
-				return purepricing.CatalogImageCost(raw, *input.ImageUsage, input.RequestCount, input.RateMultiplier)
+				count := input.RequestCount
+				if input.UsageUnits > 0 {
+					count = int(math.Round(input.UsageUnits))
+				}
+				return purepricing.CatalogImageCost(raw, *input.ImageUsage, count, input.RateMultiplier)
 			}
 		}
 	}
@@ -272,49 +276,6 @@ func (s *Calculator) CalculateCostUnified(input CostInput) (*CostBreakdown, erro
 		resolved = &copy
 	}
 	return purepricing.CalculateCost(resolved, s.ProjectCostInput(input, resolved))
-}
-
-// ComputeTokenBreakdown delegates token component arithmetic using the
-// supplied non-nil prices. Callers provide nonnegative counts with
-// representable context sums and finite amounts; service-tier and eligible
-// long-context rules apply when requested, while a negative user rate becomes
-// zero.
-func (s *Calculator) ComputeTokenBreakdown(
-	pricing *ModelPricing, tokens UsageTokens,
-	rateMultiplier float64, serviceTier string,
-	applyLongCtx bool,
-) *CostBreakdown {
-	return purepricing.ComputeTokenBreakdown(pricing, tokens, rateMultiplier, serviceTier, applyLongCtx)
-}
-
-// CalculateCost charges catalog token usage with the supplied user rate and
-// ordinary service tier. Catalog schedules use the injected current time,
-// long-context rules are enabled, and unavailable model pricing returns an
-// error.
-func (s *Calculator) CalculateCost(model string, tokens UsageTokens, rateMultiplier float64) (*CostBreakdown, error) {
-	return s.CalculateCostInternal(model, tokens, rateMultiplier, "", nil)
-}
-
-// CalculateCostWithServiceTier charges catalog token usage for the supplied
-// service tier and user rate. Catalog schedules use the injected current time;
-// long-context rules are enabled, and missing model rates return an error.
-func (s *Calculator) CalculateCostWithServiceTier(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string) (*CostBreakdown, error) {
-	return s.CalculateCostInternal(model, tokens, rateMultiplier, serviceTier, nil)
-}
-
-// CalculateCostInternal resolves catalog token rates, optionally applying a
-// supplied card, and computes component charges. Catalog lookup errors return
-// before overrides; the catalog time schedule runs only when configPricing is
-// nil. Callers supply finite rates and representable nonnegative token counts.
-func (s *Calculator) CalculateCostInternal(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string, configPricing *ModelPricingEntry) (*CostBreakdown, error) {
-	return s.calculateCostInternalAt(model, tokens, rateMultiplier, serviceTier, configPricing, time.Time{})
-}
-
-// calculateCostInternalAt resolves the catalog for the supplied pricing instant.
-// A missing instant uses the calculator clock. Calendar tier conditions and
-// catalog time multipliers both see the same instant for a single charge.
-func (s *Calculator) calculateCostInternalAt(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string, configPricing *ModelPricingEntry, at time.Time) (*CostBreakdown, error) {
-	return s.calculateCostInternalAtWithFamily(model, tokens, rateMultiplier, serviceTier, configPricing, at, "")
 }
 
 // calculateCostInternalAtWithFamily resolves catalog token rates for the
@@ -500,7 +461,7 @@ func (s *Calculator) imageDisplayPricingWithResolved(model string, rateMultiplie
 	result := buildImageDisplayPricing(prices[0], prices[1], prices[2])
 	result.ImagePrice8K = prices[3]
 	result.ImagePriceSizes = sizes
-	if resolved == nil || resolved.ConfigPricing == nil {
+	if purepricing.AllowsCatalogCompositeImageFallback(resolved) {
 		result.ImagePricesByQuality, result.InputPricePerImage = purepricing.ImageRateTable(raw, rateMultiplier)
 		found = found || len(result.ImagePricesByQuality) > 0
 	}

@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
@@ -36,26 +38,19 @@ const (
 	// GroupSchedulerTypeAdvanced selects the shared advanced scoring rules.
 	GroupSchedulerTypeAdvanced GroupSchedulerType = "advanced"
 
-	// Group statuses distinguish enabled routing from administrative disablement,
-	// while platform aliases identify provider capabilities shared with other
-	// routing code.
-	StatusActive        = "active"
-	StatusDisabled      = "disabled"
-	PlatformOpenAI      = capability.PlatformOpenAI
-	PlatformAnthropic   = capability.PlatformAnthropic
-	PlatformGemini      = capability.PlatformGemini
-	PlatformAntigravity = capability.PlatformAntigravity
-	PlatformQoder       = capability.PlatformQoder
-	PlatformGrok        = capability.PlatformGrok
-	PlatformKimi        = capability.PlatformKimi
-	PlatformZhipu       = capability.PlatformZhipu
-	PlatformDeepseek    = capability.PlatformDeepseek
-	PlatformMinimax     = capability.PlatformMinimax
+	// Group statuses distinguish enabled routing from administrative disablement.
+	StatusActive   = "active"
+	StatusDisabled = "disabled"
 	// Feature keys identify optional compatibility settings in a group's
 	// FeaturesConfig object for their respective policy readers.
 	featureKeyBedrockCCCompat    = "bedrock_cc_compat"
 	featureKeyWebSearchEmulation = "web_search_emulation"
 )
+
+// ErrClaudeCodeOnly identifies a client-restricted group whose configured
+// fallback cannot be followed under the selected resolution policy.
+// @project-doc docs/domains/gateway_policy_controls.md#gateway_policy_layers
+var ErrClaudeCodeOnly = errors.New("this group only allows Claude Code clients")
 
 // GroupModelsListConfig selects an ordered custom catalog of request model IDs.
 type GroupModelsListConfig = accessview.GroupModelsListConfig
@@ -177,45 +172,17 @@ func IsGroupContextValid(group *Group) bool {
 // returns nil, and callers supply a non-nil group.
 //
 // A populated exact rule wins. An empty exact rule leaves matching wildcards
-// eligible, and the first populated wildcard found in map iteration wins, so
-// overlapping patterns have no stable priority. The returned slice shares group
-// storage and callers keep it unchanged.
+// eligible, and overlapping populated wildcards resolve deterministically via
+// modelmap (longest pattern byte length, then lexical order). The returned
+// slice shares group storage and callers keep it unchanged.
 func (g *Group) GetRoutingProviderIDs(requestedModel string) []int64 {
 	if !g.ModelRoutingEnabled || len(g.ModelRouting) == 0 || requestedModel == "" {
 		return nil
 	}
-
-	// Ignore empty exact preferences so a matching populated pattern can still
-	// supply candidates before selectors try their ordinary provider pool.
-	if providerIDs, ok := g.ModelRouting[requestedModel]; ok && len(providerIDs) > 0 {
-		return providerIDs
-	}
-
-	// Wildcard rules are evaluated directly from the saved map. Administrators who
-	// need a predictable preferred subset can provide a populated exact model entry.
-	for pattern, providerIDs := range g.ModelRouting {
-		if MatchModelPattern(pattern, requestedModel) && len(providerIDs) > 0 {
-			return providerIDs
-		}
-	}
-
-	return nil
-}
-
-// MatchModelPattern compares a model ID with an exact or trailing-asterisk
-// pattern. Matching is case-sensitive, a bare asterisk accepts every model, and
-// asterisks before the final position remain literal prefix characters.
-func MatchModelPattern(pattern, model string) bool {
-	if pattern == model {
-		return true
-	}
-
-	if before, ok := strings.CutSuffix(pattern, "*"); ok {
-		prefix := before
-		return strings.HasPrefix(model, prefix)
-	}
-
-	return false
+	providerIDs, _ := modelmap.ResolveValue(g.ModelRouting, requestedModel, func(ids []int64) bool {
+		return len(ids) > 0
+	})
+	return providerIDs
 }
 
 // CloneGroup copies the group using accessview.CloneGroupConfig and returns nil

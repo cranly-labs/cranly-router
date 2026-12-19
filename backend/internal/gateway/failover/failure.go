@@ -1,13 +1,16 @@
 package failover
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -29,9 +32,9 @@ import (
 // Provider actions govern whether callers may continue selection after the
 // current failed attempt, independently of their output and retry-budget limits.
 const (
-	NextProviderLegacyRetry NextProviderAction = iota // legacy provider-switch permission
-	NextProviderRetry                                 // explicit provider-switch permission
-	NextProviderStop                                  // stop further provider switching
+	_                 NextProviderAction = iota // legacy zero value permits provider switch
+	NextProviderRetry                           // explicit provider-switch permission
+	NextProviderStop                            // stop further provider switching
 
 	// Client messages and stable reasons identify gateway and credential failures
 	// for protocol output, request diagnostics, and provider-recovery decisions.
@@ -60,8 +63,14 @@ const (
 	GatewayFailureScopeRequest  GatewayFailureScope = "request"  // request-specific failure condition
 )
 
-// AgentIdentityTaskRecoveredError signals that an identity task recovered and the caller may retry.
-type AgentIdentityTaskRecoveredError struct{}
+// NonProviderFaultError marks a local client or policy rejection that must not
+// penalize a selected provider's scheduling health statistics.
+type NonProviderFaultError interface {
+	error
+	// IsNonProviderFault reports whether this error represents a caller or
+	// local policy condition rather than an upstream provider fault.
+	IsNonProviderFault() bool
+}
 
 // GatewayFailureStage identifies the failure stage; an empty stage follows inference handling.
 type GatewayFailureStage string
@@ -121,9 +130,6 @@ type ErrorDecision struct {
 	// signal. Status-qualified Messages HTTP paths use their own failover predicate.
 	Generic, Failover, RetrySameProvider bool // generic error selection; provider failover permission; same-provider retry permission
 }
-
-// Error returns the fixed marker text identifying a recovered agent-identity task.
-func (e *AgentIdentityTaskRecoveredError) Error() string { return "agent identity task recovered" }
 
 // OpenAISilentRefusalErrorBody builds the gateway JSON error payload for an
 // empty completion without usage. Encoding failure returns a literal envelope
@@ -250,6 +256,38 @@ func MapStatus(status int) int {
 		return 502
 	}
 	return status
+}
+
+// IsProviderFault reports whether a failed attempt should count against the
+// selected provider's scheduling health. It excludes client cancellations,
+// model-attribute and reasoning-effort errors, errors implementing
+// NonProviderFaultError, non-provider-scoped UpstreamFailoverError values, and
+// non-failover client-error HTTP statuses (400, 413, 422). A nil error with
+// another status returns true so callers with only an explicit failure flag
+// retain their decision.
+func IsProviderFault(err error, statusCode int) bool {
+	if err != nil {
+		if nonFault, ok := errors.AsType[NonProviderFaultError](err); ok && nonFault.IsNonProviderFault() {
+			return false
+		}
+		if routing.IsModelAttributeError(err) || errors.Is(err, context.Canceled) {
+			return false
+		}
+		if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
+			return false
+		}
+		if failoverErr, ok := errors.AsType[*UpstreamFailoverError](err); ok {
+			if !failoverErr.ShouldReportProviderScheduleFailure() ||
+				failoverErr.Scope == GatewayFailureScopeRequest ||
+				failoverErr.Scope == GatewayFailureScopeShared {
+				return false
+			}
+			if statusCode == 0 {
+				statusCode = failoverErr.StatusCode
+			}
+		}
+	}
+	return statusCode != 400 && statusCode != 413 && statusCode != 422
 }
 
 // ShouldFailover reports status eligibility for 401, 403, 429, 529, and all

@@ -247,7 +247,7 @@ func TestNativeGeminiForwardRechecksProviderPricing(t *testing.T) {
 }
 
 // TestNativeGeminiForwardRouteErrorReleasesSlot selects unsupported Antigravity
-// API Key routing. It requires a safe server pricing-check error with the
+// API Key routing. It requires a safe server route-preparation error with the
 // original route cause, no forward or feedback, and returned provider
 // ownership.
 func TestNativeGeminiForwardRouteErrorReleasesSlot(t *testing.T) {
@@ -264,7 +264,7 @@ func TestNativeGeminiForwardRouteErrorReleasesSlot(t *testing.T) {
 	require.Zero(t, fixture.reports)
 	require.Equal(t, 1, fixture.releases)
 	require.Equal(t, http.StatusInternalServerError, fixture.response.Code)
-	require.Contains(t, fixture.response.Body.String(), "Failed to check model pricing")
+	require.Contains(t, fixture.response.Body.String(), "Failed to prepare provider route")
 	require.False(t, bridge.c.GetBool(gatewayhttp.OpsClientBusinessLimitedKey))
 }
 
@@ -910,4 +910,48 @@ func TestGeminiInterruptedUsageEligibility(t *testing.T) {
 		require.Equal(t, 1, fixture.releases)
 		require.Nil(t, out.Failure)
 	}
+}
+
+// TestTextSession_GeminiCountTokensSelectOnlySkipsSlotsAndSessions confirms
+// that Gemini :countTokens sessions do not allocate session tracking, pass
+// scheduler.WithSelectOnly into SelectText, bypass provider-slot acquisition in
+// Acquire, and skip schedule reporting in Success.
+func TestTextSession_GeminiCountTokensSelectOnlySkipsSlotsAndSessions(t *testing.T) {
+	fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, "countTokens")
+	b := fixture.bridge
+	b.providerReleaseFunc = nil
+
+	var newSessionCalls, selectCalls int
+	var gotSelectOnly bool
+	released := false
+	b.bindings.Sessions.New = func() *scheduler.SessionAttempts {
+		newSessionCalls++
+		return &scheduler.SessionAttempts{}
+	}
+	b.bindings.Selection.SelectText = func(ctx context.Context, _ selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+		selectCalls++
+		gotSelectOnly = scheduler.IsSelectOnly(ctx)
+		return &gatewayprovider.SelectionResult{
+			Provider:    b.provider,
+			Acquired:    false,
+			ReleaseFunc: func() { released = true },
+		}, scheduler.PlatformDecision{}, nil
+	}
+
+	b.Begin()
+	require.Zero(t, newSessionCalls)
+	require.Nil(t, b.sessionAttempts)
+
+	_, err := b.Select(nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, 1, selectCalls)
+	require.True(t, gotSelectOnly)
+
+	// Even with a nil ConcurrencyHelper and Acquired: false, Acquire must succeed
+	// without entering provider-slot acquisition and must retain ReleaseFunc.
+	require.True(t, b.Acquire())
+	b.Success()
+	require.Zero(t, fixture.reports)
+	b.Release()
+	require.True(t, released)
 }

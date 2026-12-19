@@ -39,9 +39,6 @@ type (
 	// SettingRepository is the settings storage capability used by moderation
 	// configuration reads, batch runtime loads, and dedicated configuration writes.
 	SettingRepository = settings.Repository
-	// Setting is the shared stored key and value representation returned by the
-	// settings repository and its moderation test fixtures.
-	Setting = settings.Setting
 )
 
 // UserSnapshot contains identity data consulted by ordinary ban and
@@ -92,9 +89,8 @@ type ProxyInfo struct {
 	// stored proxy status label. Address: separate protocol/host/port
 	// diagnostic text.
 	URL, Name, Status, Address string
-	// Active and Expired describe the proxy at the lookup time.
-	// resolveModerationProxyURL logs inactive or expired observations and still
-	// uses URL when the lookup succeeds.
+	// Active and Expired describe the proxy at the lookup time. Inactive or
+	// expired proxies are rejected by validation and resolveModerationProxyURL.
 	// Active: stored active-status observation. Expired: expiration-at-lookup
 	// observation flag.
 	Active, Expired bool
@@ -104,9 +100,8 @@ type ProxyInfo struct {
 // requests and configuration validation.
 type ProxyRepository interface {
 	// Lookup returns the selected proxy and its observations at the supplied time.
-	// Resolution errors abort an audit attempt; successful inactive or expired
-	// records still supply their URL to resolveModerationProxyURL after
-	// diagnostic logging.
+	// Lookup failures, empty URLs, and inactive or expired records abort outbound
+	// moderation attempts rather than falling back to direct egress.
 	Lookup(context.Context, int64, time.Time) (ProxyInfo, error)
 }
 type (
@@ -137,13 +132,15 @@ type Runtime struct {
 	// on the corresponding helper's ordinary error path.
 	MissingRow  func(error) bool // absent review row classifier
 	MissingUser func(error) bool // absent identity user classifier
-	// Audit, SnapshotMedia, Background, CyberText, and CyberPolicy are invoked by
-	// their corresponding enabled service paths. App supplies all five before
-	// requests or background workers begin; enabled paths require usable
+	// Audit, SnapshotMediaWithProxy, Background, CyberText, and CyberPolicy are
+	// invoked by their corresponding enabled service paths. App supplies all five
+	// before requests or background workers begin; enabled paths require usable
 	// implementations.
 	Audit AuditTransport // external moderation request executor
-	// retained image snapshot operation
-	SnapshotMedia func(context.Context, []ContentModerationMedia) []ContentModerationMedia
+	// SnapshotMediaWithProxy fetches retained review images using an optional
+	// proxy resolver. When cfg.ProxyID is configured, the service requires this
+	// callback and fails closed when absent or when proxy resolution fails.
+	SnapshotMediaWithProxy func(context.Context, []ContentModerationMedia, func() (string, error)) []ContentModerationMedia
 	// Background launches snapshot refresh work while its caller holds
 	// runtimeRefreshMu and reports whether the task was accepted. When it returns
 	// false, the caller releases runtimeRefreshMu immediately.

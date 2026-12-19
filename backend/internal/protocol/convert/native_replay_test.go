@@ -46,7 +46,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 				case protocol.ProtocolGeminiGenerateContent:
 					route.Dialect = Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature}
 				}
-				got, losses, err := PrepareNativeReplay(route, fix.Data)
+				got, losses, err := prepareNativeReplay(route, fix.Data)
 				require.NoError(t, err)
 				require.Empty(t, losses)
 				require.True(t, bytes.Equal(fix.Data, got), "fixture %s mutated despite having no trc1 carrier", fix.Path)
@@ -59,7 +59,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 
 	t.Run("literal trc1 carrier in user, system, tool_result, and bare gAAAA signature", func(t *testing.T) {
 		msgRaw := []byte("{\n  \"model\": \"claude-sonnet-4-5\",\n  \"max_tokens\": 1024,\n  \"system\": \"Literal " + validPlainCarrier + " in system\",\n  \"messages\": [\n    {\"role\": \"user\", \"content\": \"Check " + validPlainCarrier + " and trc1:openai:demo\"},\n    {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"bare\", \"signature\": \"gAAAAABnLegacyBareToken\"}, {\"type\": \"tool_use\", \"id\": \"t1\", \"name\": \"fn\", \"input\": {\"x\": 9007199254740993}}]},\n    {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"t1\", \"content\": \"" + validPlainCarrier + "\"}]}\n  ]\n}")
-		got, losses, err := PrepareNativeReplay(Route{
+		got, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
@@ -69,7 +69,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 		require.True(t, bytes.Equal(msgRaw, got))
 
 		rspRaw := []byte("{\n  \"model\": \"gpt-5\",\n  \"instructions\": \"Keep " + validPlainCarrier + "\",\n  \"input\": [\n    {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"" + validPlainCarrier + "\"}]},\n    {\"id\": \"rs_1\", \"type\": \"reasoning\", \"summary\": [], \"encrypted_content\": \"gAAAAABnBareEncToken\"}\n  ]\n}")
-		gotRsp, lossesRsp, err := PrepareNativeReplay(Route{
+		gotRsp, lossesRsp, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
@@ -83,7 +83,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 		rawInvalidUTF8 := append([]byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"prefix trc1:plain:eyJ0IjoiaGkifQ and bad bytes `), 0xff, 0xfe)
 		rawInvalidUTF8 = append(rawInvalidUTF8, []byte(` suffix"}]}`)...)
 
-		got, losses, err := PrepareNativeReplay(Route{
+		got, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
@@ -94,7 +94,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 
 		rspInvalidUTF8 := append([]byte(`{"model":"gpt-5","input":"literal trc1:plain:eyJ0IjoiaGkifQ plus `), 0xff, 0xfe)
 		rspInvalidUTF8 = append(rspInvalidUTF8, []byte(`"}`)...)
-		gotRsp, lossesRsp, err := PrepareNativeReplay(Route{
+		gotRsp, lossesRsp, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI},
@@ -106,7 +106,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 
 	t.Run("WS session.update frame containing trc1 stays byte-identical", func(t *testing.T) {
 		wsSessionUpdate := []byte("{\n  \"type\": \"session.update\",\n  \"session\": {\n    \"instructions\": \"" + validPlainCarrier + "\"\n  },\n  \"input\": [\n    {\"type\": \"reasoning\", \"summary\": [], \"encrypted_content\": \"" + validPlainCarrier + "\"}\n  ]\n}")
-		got, losses, err := PrepareNativeReplay(Route{
+		got, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolResponsesWebSocket,
 			Upstream: protocol.ProtocolResponsesWebSocket,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
@@ -127,7 +127,7 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("anthropic scheme restores turn 1 and downgrades active tool loop when turn 2 loses foreign thinking", func(t *testing.T) {
-		out, losses, err := PrepareNativeReplay(Route{
+		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
@@ -148,7 +148,7 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 	})
 
 	t.Run("foreign scheme deletes all carriers and inserts placeholder on emptied assistant turn", func(t *testing.T) {
-		out, losses, err := PrepareNativeReplay(Route{
+		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
@@ -186,7 +186,7 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 			]
 		}`)
 
-		out, losses, err := PrepareNativeReplay(Route{
+		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
@@ -201,7 +201,7 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 	})
 
 	t.Run("passback retains plaintext thinking from text-carrying envelopes and omits signature", func(t *testing.T) {
-		out, losses, err := PrepareNativeReplay(Route{
+		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolAnthropicMessages,
 			Dialect: Dialect{
@@ -220,6 +220,66 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 		})
 		require.Empty(t, violations, "passback violations: %v", violations)
 	})
+
+	t.Run("active tool loop downgrade strips clear_thinking_20251015 alongside top-level thinking", func(t *testing.T) {
+		foreignCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			ProviderID: 101,
+			Data:       "gAAAAABnForeignToolLoop",
+		})
+		require.NoError(t, err)
+		route := Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolAnthropicMessages,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+		}
+
+		// Sole clear_thinking_20251015 edit removes context_management completely, even when ordered before thinking.
+		soleEdit := []byte(`{
+			"model":"claude-opus-4-6",
+			"max_tokens":4096,
+			"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},
+			"thinking":{"type":"adaptive"},
+			"messages":[
+				{"role":"user","content":"run tool"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"plan","signature":"` + foreignCarrier + `"},
+					{"type":"tool_use","id":"toolu_1","name":"read_cfg","input":{"seq":9007199254740993}}
+				]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}
+			]
+		}`)
+		outSole, _, err := prepareNativeReplay(route, soleEdit)
+		require.NoError(t, err)
+		require.NotContains(t, string(outSole), `"thinking"`)
+		require.NotContains(t, string(outSole), `"context_management"`)
+		require.NotContains(t, string(outSole), "clear_thinking_20251015")
+		require.Contains(t, string(outSole), "9007199254740993")
+		require.Empty(t, testkit.ValidateMessagesRequest(outSole, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+		// Mixed edits retain unrelated strategies while removing clear_thinking_20251015.
+		mixedEdits := []byte(`{
+			"model":"claude-opus-4-6",
+			"max_tokens":4096,
+			"thinking":{"type":"enabled","budget_tokens":1024},
+			"context_management":{"edits":[{"type":"clear_thinking_20251015"},{"type":"compact_20260112","threshold":9007199254740995}]},
+			"messages":[
+				{"role":"user","content":"run tool"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"plan","signature":"` + foreignCarrier + `"},
+					{"type":"tool_use","id":"toolu_1","name":"read_cfg","input":{}}
+				]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}
+			]
+		}`)
+		outMixed, _, err := prepareNativeReplay(route, mixedEdits)
+		require.NoError(t, err)
+		require.NotContains(t, string(outMixed), `"thinking"`)
+		require.NotContains(t, string(outMixed), "clear_thinking_20251015")
+		require.Contains(t, string(outMixed), `"compact_20260112"`)
+		require.Contains(t, string(outMixed), "9007199254740995")
+		require.Empty(t, testkit.ValidateMessagesRequest(outMixed, testkit.RequestValidationOptions{StrictTopLevel: true}))
+	})
 }
 
 // TestPrepareNativeReplay_ResponsesAndWSSubScenarios exercises same-account
@@ -232,7 +292,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("same scheme and matching ProviderID 101 restores encrypted_content and deletes foreign xai empty item", func(t *testing.T) {
-		out, losses, err := PrepareNativeReplay(Route{
+		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101},
@@ -250,7 +310,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 	})
 
 	t.Run("cross-account ProviderID 999 strips encrypted_content and synthetic id under store:false while keeping summary", func(t *testing.T) {
-		out, losses, err := PrepareNativeReplay(Route{
+		out, losses, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIResponses,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 999},
@@ -295,7 +355,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		require.NoError(t, err)
 
 		// Matching account 42 restores rs_ws_1 and drops tokenless empty-summary rs_ws_2.
-		outSame, lossesSame, err := PrepareNativeReplay(Route{
+		outSame, lossesSame, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolResponsesWebSocket,
 			Upstream: protocol.ProtocolResponsesWebSocket,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42},
@@ -306,7 +366,7 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		require.NotContains(t, string(outSame), "rs_ws_2")
 
 		// Mismatched account 77 strips encrypted_content and id from rs_ws_1 while keeping summary.
-		outOther, lossesOther, err := PrepareNativeReplay(Route{
+		outOther, lossesOther, err := prepareNativeReplay(Route{
 			Client:   protocol.ProtocolResponsesWebSocket,
 			Upstream: protocol.ProtocolResponsesWebSocket,
 			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 77},
@@ -316,6 +376,42 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		require.False(t, strings.Contains(string(outOther), "encrypted_content"))
 		require.False(t, strings.Contains(string(outOther), "rs_ws_1"))
 		require.Contains(t, string(outOther), "kept summary")
+	})
+
+	t.Run("strips literal null content alongside mismatched encrypted_content and drops dangling reasoning", func(t *testing.T) {
+		foreignCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			ProviderID: 101,
+			Data:       "gAAAAABnForeignNullContent",
+		})
+		require.NoError(t, err)
+
+		reqJSON := []byte(`{
+			"model":"grok-4.5",
+			"store":false,
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"q1"}]},
+				{"id":"rs_keep","type":"reasoning","summary":[{"type":"summary_text","text":"kept summary"}],"content":null,"encrypted_content":"` + foreignCarrier + `"},
+				{"id":"msg_a1","type":"message","role":"assistant","content":[{"type":"output_text","text":"a1"}]},
+				{"id":"rs_orphan","type":"reasoning","summary":[{"type":"summary_text","text":"orphan summary"}],"content":null,"encrypted_content":"` + foreignCarrier + `"},
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"q2"}]}
+			]
+		}`)
+
+		out, losses, err := prepareNativeReplay(Route{
+			Client:   protocol.ProtocolOpenAIResponses,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 999},
+		}, reqJSON)
+		require.NoError(t, err)
+		require.Len(t, losses, 2)
+		require.Contains(t, string(out), "kept summary")
+		require.NotContains(t, string(out), `"content":null`)
+		require.NotContains(t, string(out), `"rs_keep"`)
+		require.NotContains(t, string(out), "orphan summary")
+		require.NotContains(t, string(out), `"rs_orphan"`)
+		require.NotContains(t, string(out), "encrypted_content")
+		require.Empty(t, testkit.ValidateResponsesRequest(out, testkit.RequestValidationOptions{}))
 	})
 }
 

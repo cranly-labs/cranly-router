@@ -78,14 +78,9 @@ type OpsService struct {
 	// is independent of runtimeSettings preference publication.
 	snapshotOnce  sync.Once         // single dashboard cache initializer
 	snapshotCache *querycache.Cache // short-lived dashboard snapshot cache
-	// realtimeOnce initializes realtime on first live access. RealtimeRuntime owns
-	// sampling and idle shutdown; its resource lifecycle is independent of the
-	// preference refresh loop.
-	realtimeOnce sync.Once        // single live runtime initializer
-	realtime     *RealtimeRuntime // lazily constructed live runtime
-	logging      LogControl       // assembled process logger control
-	opsRepo      OpsRepository    // observation and alert persistence
-	settingRepo  Settings         // runtime preference storage reader
+	logging       LogControl        // assembled process logger control
+	opsRepo       OpsRepository     // observation and alert persistence
+	settingRepo   Settings          // runtime preference storage reader
 	// cfg retains deployment options, logger callbacks, and hard monitoring
 	// policy. Callers keep this object immutable while request readers and
 	// background jobs consult it.
@@ -605,30 +600,6 @@ func SanitizeOpsErrorBodyForQueue(raw string) (string, bool) {
 // currently returns nil rather than exposing marshal failure.
 func SanitizeOpsUpstreamErrorsForQueue(entry *OpsInsertErrorLogInput) error {
 	return sanitizeOpsUpstreamErrors(entry)
-}
-
-// RecordError prepares and persists the supplied mutable entry synchronously
-// with ctx. Nil input, disabled monitoring, or missing repository skips
-// recording successfully. Preparation can change timestamps, classification,
-// and diagnostics in place; write failures are logged and returned.
-func (s *OpsService) RecordError(ctx context.Context, entry *OpsInsertErrorLogInput) error {
-	prepared, ok, err := s.prepareErrorLogInput(ctx, entry)
-	if err != nil {
-		logger.LegacyPrintf("service.ops", "[Ops] RecordError prepare failed: %v", err)
-		return err
-	}
-	if !ok {
-		return nil
-	}
-
-	if _, err := s.opsRepo.InsertErrorLog(ctx, prepared); err != nil {
-		// A synchronous write failure remains visible to the caller after preparation
-		// has changed the input. Log it once here and return the same repository
-		// error.
-		logger.LegacyPrintf("service.ops", "[Ops] RecordError failed: %v", err)
-		return err
-	}
-	return nil
 }
 
 // RecordErrorBatch prepares each supplied mutable entry and writes eligible

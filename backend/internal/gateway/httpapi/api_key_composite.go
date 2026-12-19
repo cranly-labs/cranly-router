@@ -205,16 +205,6 @@ func IsCompositeKeyModelListEndpoint(method, path string) bool {
 	}
 }
 
-// IsCompositeKeyBillingBypassEndpoint identifies reads of existing data that bypass consumption checks.
-// Usage and video task reads can operate after consumption eligibility ends.
-// Model lists still require key quota, balance, and subscription checks.
-func IsCompositeKeyBillingBypassEndpoint(method, path string) bool {
-	if IsAPIKeyUsageRequest(method, path) {
-		return true
-	}
-	return IsGrokVideoTaskRead(method, path)
-}
-
 // IsGrokVideoTaskRead identifies video queries authorized by task ownership rather than a request model.
 // It recognizes GET paths beneath the versioned or unversioned video prefix,
 // including content reads; handlers separately validate the referenced task and its owner.
@@ -237,7 +227,7 @@ func IsCompositeKeyUnsupportedEndpoint(method, path string) bool {
 		cleanPath == "/v1/tools/asr" || cleanPath == "/tools/asr" {
 		return true
 	}
-	if method == http.MethodGet && (cleanPath == "/v1/responses" || cleanPath == "/responses" || cleanPath == "/backend-api/codex/responses") {
+	if method == http.MethodGet && (cleanPath == EndpointResponses || cleanPath == "/responses" || cleanPath == "/backend-api/codex/responses" || IsRealtimeEndpoint(cleanPath)) {
 		return true
 	}
 	return false
@@ -249,17 +239,15 @@ func IsGeminiNativeModelEndpoint(path string) bool {
 }
 
 // CompositeGeminiModelFromParams extracts the prefixed model from Gemini URL parameters.
-// GET uses model; prefixed POST routes join prefix and model, while wildcard
-// routes split modelAction at its last colon. Missing model information returns
-// the composite-prefix-required error before a binding can be selected.
+// GET uses model, while wildcard routes parse modelAction with
+// ParseGeminiModelAction. Missing or malformed model information returns the
+// composite-prefix-required error before a binding can be selected.
 //
 // The result still carries the group prefix for APIKey.ResolveCompositeModel to
 // validate and split. Nested model-path segments remain in that string, while
 // the wildcard action suffix is excluded from group resolution. Callers update
 // Gin parameters separately after selecting the internal model.
 func CompositeGeminiModelFromParams(c *gin.Context) (string, error) {
-	// Route templates supply model, prefix/model, or modelAction parameters.
-	// Reduce them to one client model for binding resolution; the action suffix belongs to dispatch.
 	if c.Request.Method == http.MethodGet {
 		model := strings.TrimPrefix(strings.TrimSpace(c.Param("model")), "/")
 		if model == "" {
@@ -267,25 +255,17 @@ func CompositeGeminiModelFromParams(c *gin.Context) (string, error) {
 		}
 		return model, nil
 	}
-	if prefix := strings.TrimSpace(c.Param("prefix")); prefix != "" {
-		model := strings.TrimPrefix(strings.TrimSpace(c.Param("model")), "/")
-		if model == "" {
-			return "", apikey.ErrCompositeKeyPrefixRequired
-		}
-		return prefix + "/" + model, nil
-	}
-	modelAction := strings.TrimPrefix(strings.TrimSpace(c.Param("modelAction")), "/")
-	separator := strings.LastIndex(modelAction, ":")
-	if separator <= 0 {
+	model, _, err := ParseGeminiModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
+	if err != nil {
 		return "", apikey.ErrCompositeKeyPrefixRequired
 	}
-	return modelAction[:separator], nil
+	return model, nil
 }
 
 // RewriteCompositeGeminiParams replaces Gin model values while retaining action suffixes.
-// modelAction keeps the suffix beginning at its last colon, including the
-// action name. Callers pass the selected internal model or the target of a
-// subsequent key alias, using the same parameter update for either stage.
+// modelAction preserves its original separator and action via
+// parseGeminiModelAction. Callers pass the selected internal model or the
+// target of a subsequent key alias, using the same parameter update for either stage.
 //
 // Replacement changes existing model and modelAction parameters, leaving other
 // parameters and the request URL as supplied by the client. Rebuilding the
@@ -297,11 +277,11 @@ func RewriteCompositeGeminiParams(c *gin.Context, actualModel string) {
 		case "model":
 			c.Params[i].Value = actualModel
 		case "modelAction":
-			// Model IDs may contain slashes, so retain the final action suffix while
-			// rebuilding the wildcard value expected by Gemini's downstream route parser.
+			// Model IDs may contain slashes, so preserve the original delimiter and
+			// final action suffix expected by Gemini's downstream route parser.
 			value := strings.TrimPrefix(c.Params[i].Value, "/")
-			if separator := strings.LastIndex(value, ":"); separator > 0 {
-				c.Params[i].Value = "/" + actualModel + value[separator:]
+			if _, sep, action, err := parseGeminiModelAction(value); err == nil {
+				c.Params[i].Value = "/" + actualModel + sep + action
 			}
 		}
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -21,7 +21,8 @@ import (
 
 // Forward retires provider capacity before recovery, feedback and capture.
 func (b *textSession) Forward() conversation.Outcome {
-	b.nativeResult, b.result = nil, nil
+	b.result = nil
+	b.nativeClientDisconnect = false
 	b.cyberPolicyHandled = false
 	if b.forwardBody == nil {
 		b.forwardBody = b.body
@@ -35,9 +36,6 @@ func (b *textSession) Forward() conversation.Outcome {
 	if b.repairs != nil {
 		ctx = b.repairs.Bind(ctx, b.provider.Record.ID)
 	}
-	if b.switchCount > 0 {
-		ctx = requeststate.WithProviderSwitchCount(ctx, b.switchCount)
-	}
 	out := func() conversation.Outcome {
 		defer b.Release()
 		if b.source == protocol.ProtocolGeminiGenerateContent {
@@ -45,11 +43,11 @@ func (b *textSession) Forward() conversation.Outcome {
 		}
 		return b.forwardConversation(ctx)
 	}()
-	if _, local := errors.AsType[*gatewayhttp.TextPreparationError](out.Err); local {
+	if prepErr, local := errors.AsType[*gatewayhttp.TextPreparationError](out.Err); local {
 		// Preserve a rejection already written by pricing or a capability gate.
 		// The HTTP adapter alone presents unhandled preparation errors.
 		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) && !gatewayhttp.HasOpsClientBusinessLimited(b.c) && (!b.c.Writer.Written() || gatewayhttp.CommittedSSE(b.c)) {
-			b.writeError(http.StatusInternalServerError, "api_error", "", "Failed to check model pricing")
+			b.writeError(http.StatusInternalServerError, "api_error", "", prepErr.ClientMessage())
 		}
 		out.Stop = true
 	}
@@ -78,6 +76,15 @@ func (b *textSession) Forward() conversation.Outcome {
 // forwardConversation applies client constraints before dispatch. Only
 // Responses can carry passthrough-dependent encrypted reasoning.
 func (b *textSession) forwardConversation(ctx context.Context) conversation.Outcome {
+	if b.acquireImage != nil {
+		attemptProvider := b.provider
+		if resolved, err := gatewaycapture.ProviderForProtocolAttempt(ctx, attemptProvider); err == nil && resolved != nil {
+			attemptProvider = resolved
+		}
+		if attemptProvider != nil && attemptProvider.Route.Operation().IsImage() && !b.acquireImage() {
+			return conversation.Outcome{Stop: true, Err: errors.New("image generation concurrency limit exceeded")}
+		}
+	}
 	f := b.bindings.Forward
 	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, CacheKey: b.promptCacheKey, ClientModel: b.reqModel, Stream: b.reqStream}
 	switch b.source {

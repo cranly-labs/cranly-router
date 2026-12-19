@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // Credential rotation and configuration edits can consume a snapshot older than
@@ -32,9 +33,9 @@ func (s *APIKeyRepoSuite) TestRotateCredentialPreservesConcurrentChanges() {
 	stale, err := s.repo.GetByID(s.ctx, key.ID)
 	s.Require().NoError(err)
 	createdAt := stale.CreatedAt
-	s.Require().NoError(s.usage.IncrementRateLimitUsage(s.ctx, key.ID, 17))
-	_, err = s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
-	s.Require().NoError(err)
+	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+	s.mustIncrementRateLimitUsage(key.ID, 17, anchors)
+	s.mustIncrementQuotaUsed(key.ID, 30)
 	key.Name = "concurrent edit"
 	key.Status = apikey.StatusAPIKeyDisabled
 	s.Require().NoError(s.repo.Update(s.ctx, key, apikey.APIKeyUpdateFields{Name: true, Status: true}))
@@ -121,10 +122,7 @@ func (s *APIKeyRepoSuite) TestUpdate_DoesNotRevertConcurrentQuotaUsage() {
 	s.Require().NoError(err, "GetByID")
 	s.Require().Zero(stale.QuotaUsed)
 
-	newUsed, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
-	s.Require().NoError(err, "IncrementQuotaUsed")
-	// A small tolerance compares the expected persisted quota usage.
-	s.Require().InDelta(30, newUsed, 1e-9)
+	s.mustIncrementQuotaUsed(key.ID, 30)
 
 	stale.Name = "after"
 	s.Require().NoError(
@@ -157,7 +155,8 @@ func (s *APIKeyRepoSuite) TestUpdate_DoesNotRevertConcurrentRateLimitUsage() {
 	s.Require().NoError(err, "GetByID")
 	s.Require().Zero(stale.Usage5h)
 
-	s.Require().NoError(s.usage.IncrementRateLimitUsage(s.ctx, key.ID, 42), "IncrementRateLimitUsage")
+	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+	s.mustIncrementRateLimitUsage(key.ID, 42, anchors)
 
 	stale.Name = "after"
 	s.Require().NoError(
@@ -187,9 +186,9 @@ func (s *APIKeyRepoSuite) TestUpdate_StillResetsUsageWhenDeclared() {
 	}
 	s.Require().NoError(s.repo.Create(s.ctx, key), "Create")
 
-	_, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
-	s.Require().NoError(err, "IncrementQuotaUsed")
-	s.Require().NoError(s.usage.IncrementRateLimitUsage(s.ctx, key.ID, 42), "IncrementRateLimitUsage")
+	s.mustIncrementQuotaUsed(key.ID, 30)
+	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+	s.mustIncrementRateLimitUsage(key.ID, 42, anchors)
 
 	current, err := s.repo.GetByID(s.ctx, key.ID)
 	s.Require().NoError(err, "GetByID")

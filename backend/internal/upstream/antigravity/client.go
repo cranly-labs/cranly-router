@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,10 +13,11 @@ import (
 	"strings"
 	"time"
 
-	proxyurl "github.com/TokenFlux/TokenRouter/internal/infra/httpclient/proxy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	servertiming "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/internal/responsebody"
 )
 
 // client.go exchanges Antigravity credentials and queries account projects,
@@ -35,13 +35,6 @@ import (
 // redirect policy on a shallow HTTP-client copy, accepting only configured hostnames.
 
 const (
-	// proxyDialTimeout bounds proxy connection establishment within the
-	// constructed account client overall HTTP time budget, which also includes
-	// response-body reading.
-	proxyDialTimeout = 5 * time.Second
-	// proxyTLSHandshakeTimeout bounds TLS negotiation in the explicit proxy
-	// transport, separately from its dial and whole-request timeouts.
-	proxyTLSHandshakeTimeout = 5 * time.Second
 	// clientTimeout supplies the constructed account-client deadline across
 	// dispatch and response-body reading unless a caller-supplied client replaces
 	// it.
@@ -70,14 +63,6 @@ type Client struct {
 	httpClient          *http.Client
 	onboardPollInterval time.Duration // wait between pending onboarding checks
 }
-
-// AvailableCredit represents shared supplier credit balance metadata carried
-// in Antigravity account responses.
-type AvailableCredit = googlewire.AntigravityAvailableCredit
-
-// DeprecatedModelInfo represents shared supplier metadata describing a
-// deprecated Antigravity model route.
-type DeprecatedModelInfo = googlewire.AntigravityDeprecatedModelInfo
 
 // FetchAvailableModelsRequest represents the shared project-scoped Antigravity
 // model-query request envelope.
@@ -111,14 +96,6 @@ type LoadCodeAssistRequest = googlewire.AntigravityLoadCodeAssistRequest
 // observations returned by account discovery.
 type LoadCodeAssistResponse = googlewire.AntigravityLoadCodeAssistResponse
 
-// ModelInfo represents shared supplier model metadata and its optional quota
-// observations.
-type ModelInfo = googlewire.AntigravityModelInfo
-
-// ModelQuotaInfo represents shared supplier remaining/reset observations for
-// an Antigravity model quota.
-type ModelQuotaInfo = googlewire.AntigravityModelQuotaInfo
-
 // OnboardUserRequest represents shared tier and client metadata sent to
 // Antigravity account onboarding.
 type OnboardUserRequest = googlewire.AntigravityOnboardUserRequest
@@ -127,10 +104,6 @@ type OnboardUserRequest = googlewire.AntigravityOnboardUserRequest
 // its project-response data.
 type OnboardUserResponse = googlewire.AntigravityOnboardUserResponse
 
-// PaidTierInfo represents shared paid-account tier details selected by
-// supplier response decoding.
-type PaidTierInfo = googlewire.AntigravityPaidTierInfo
-
 // SetUserSettingsRequest represents the shared user-settings object sent to
 // the daily endpoint.
 type SetUserSettingsRequest = googlewire.AntigravitySetUserSettingsRequest
@@ -138,10 +111,6 @@ type SetUserSettingsRequest = googlewire.AntigravitySetUserSettingsRequest
 // SetUserSettingsResponse represents shared supplier observations returned
 // after a user-settings request.
 type SetUserSettingsResponse = googlewire.AntigravitySetUserSettingsResponse
-
-// TierInfo represents shared tier identity accepting supplier string and
-// object JSON forms.
-type TierInfo = googlewire.AntigravityTierInfo
 
 // TokenResponse represents shared OAuth access, refresh, expiry, scope, and
 // token-type observations.
@@ -207,37 +176,15 @@ func NewAPIRequestWithURL(ctx context.Context, baseURL, action, accessToken stri
 	return req, nil
 }
 
-// NewAPIRequest delegates v1internal request construction using the package
-// BaseURL. Body storage is borrowed by the request reader, and endpoint
-// replacement requires caller synchronization with request construction.
-func NewAPIRequest(ctx context.Context, action, accessToken string, body []byte) (*http.Request, error) {
-	return NewAPIRequestWithURL(ctx, BaseURL, action, accessToken, body)
-}
-
-// NewClient constructs a ten-second account client and validates the supplied
-// proxy URL. A configured proxy adds explicit dial/TLS limits; an absent proxy
-// retains nil Transport and the standard default transport/environment
-// behavior.
+// NewClient constructs a ten-second account client backed by the shared
+// httpclient pool for the supplied optional proxy URL.
 func NewClient(proxyURL string) (*Client, error) {
-	client := &http.Client{
-		Timeout: clientTimeout,
-	}
-
-	_, parsed, err := proxyurl.Parse(proxyURL)
+	client, err := httpclient.GetClient(httpclient.Options{
+		ProxyURL: proxyURL,
+		Timeout:  clientTimeout,
+	})
 	if err != nil {
 		return nil, err
-	}
-	if parsed != nil {
-		transport := &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout: proxyDialTimeout,
-			}).DialContext,
-			TLSHandshakeTimeout: proxyTLSHandshakeTimeout,
-		}
-		if err := proxyurl.ConfigureTransportProxy(transport, parsed); err != nil {
-			return nil, fmt.Errorf("configure proxy: %w", err)
-		}
-		client.Transport = transport
 	}
 	return &Client{
 		httpClient:          client,
@@ -327,7 +274,7 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := readAccountResponseBody(resp)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -371,7 +318,7 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*TokenR
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := readAccountResponseBody(resp)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -404,7 +351,7 @@ func (c *Client) GetUserInfo(ctx context.Context, accessToken string) (*UserInfo
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := readAccountResponseBody(resp)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -482,9 +429,9 @@ func (c *Client) LoadCodeAssistWithProject(ctx context.Context, accessToken, pro
 			return nil, nil, lastErr
 		}
 
-		// Consume and close each received body before endpoint recovery so a
-		// subsequent attempt does not retain an unread earlier network response.
-		respBodyBytes, err := io.ReadAll(resp.Body)
+		// Consume a bounded body and close each received stream before endpoint
+		// recovery so a subsequent attempt does not retain an earlier network response.
+		respBodyBytes, err := readAccountResponseBody(resp)
 		_ = resp.Body.Close() // release the consumed network response
 		if err != nil {
 			return nil, nil, fmt.Errorf("read response: %w", err)
@@ -605,7 +552,7 @@ func (c *Client) OnboardUserWithProject(ctx context.Context, accessToken, tierID
 				return "", lastErr
 			}
 
-			respBodyBytes, err := io.ReadAll(resp.Body)
+			respBodyBytes, err := readAccountResponseBody(resp)
 			_ = resp.Body.Close()
 			if err != nil {
 				return "", fmt.Errorf("read response: %w", err)
@@ -774,13 +721,13 @@ func (c *Client) FetchAvailableModelsWithOptions(ctx context.Context, accessToke
 		// Read one extra byte before closing to detect oversize, so truncated
 		// supplier JSON cannot enter typed decoding as a successful bounded
 		// response.
-		respBodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, options.BodyLimit+1))
+		respBodyBytes, err := responsebody.ReadLimited(resp.Body, options.BodyLimit)
 		_ = resp.Body.Close() // release the consumed network response
 		if err != nil {
+			if errors.Is(err, responsebody.ErrTooLarge) {
+				return nil, nil, fmt.Errorf("response exceeds %d bytes", options.BodyLimit)
+			}
 			return nil, nil, fmt.Errorf("read response: %w", err)
-		}
-		if int64(len(respBodyBytes)) > options.BodyLimit {
-			return nil, nil, fmt.Errorf("response exceeds %d bytes", options.BodyLimit)
 		}
 
 		// Eligible status recovery follows complete body capture and closing, plus
@@ -888,13 +835,13 @@ func (c *Client) RetrieveUserQuotaSummaryWithOptions(ctx context.Context, access
 		}
 
 		// Read one byte past BodyLimit to detect oversized payloads before JSON decoding.
-		respBodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, options.BodyLimit+1))
+		respBodyBytes, err := responsebody.ReadLimited(resp.Body, options.BodyLimit)
 		_ = resp.Body.Close()
 		if err != nil {
+			if errors.Is(err, responsebody.ErrTooLarge) {
+				return nil, nil, fmt.Errorf("response exceeds %d bytes", options.BodyLimit)
+			}
 			return nil, nil, fmt.Errorf("read response: %w", err)
-		}
-		if int64(len(respBodyBytes)) > options.BodyLimit {
-			return nil, nil, fmt.Errorf("response exceeds %d bytes", options.BodyLimit)
 		}
 
 		// Fall back from daily to prod on retryable status codes or HTTP 401 when PreferDaily is active.
@@ -1012,7 +959,7 @@ func (c *Client) SetUserSettings(ctx context.Context, accessToken string) (*SetU
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readAccountResponseBody(resp)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -1058,7 +1005,7 @@ func (c *Client) FetchUserInfo(ctx context.Context, accessToken, projectID strin
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readAccountResponseBody(resp)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -1073,4 +1020,13 @@ func (c *Client) FetchUserInfo(ctx context.Context, accessToken, projectID strin
 	}
 
 	return &result, nil
+}
+
+// readAccountResponseBody reads a bounded 200 OK JSON body or returns a
+// bounded, redacted, and truncated error body for non-200 account responses.
+func readAccountResponseBody(resp *http.Response) ([]byte, error) {
+	if resp.StatusCode != http.StatusOK {
+		return []byte(responsebody.ReadErrorBody(resp.Body, responsebody.DefaultErrorBodyMaxBytes)), nil
+	}
+	return responsebody.ReadLimited(resp.Body, responsebody.DefaultMaxBytes)
 }

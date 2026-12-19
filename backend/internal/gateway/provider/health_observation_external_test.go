@@ -1039,13 +1039,13 @@ func TestHandleUpstreamError_Anthropic429Without7dOiKeepsLegacyBehavior(t *testi
 // cache, settings, and health options. A supplied config replaces
 // unauthorized, overload, and usage-monitor interval options before gatewaytestkit
 // creates the shared components.
-func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, cfg *config.Config, cache providercore.TempUnschedCache, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, cfg *config.Config, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
 	if cfg != nil {
 		options.UnauthorizedCooldownMinutes = cfg.Provider.Cooldown.OAuth401Minutes
 		options.OverloadMinutes = cfg.Provider.Cooldown.OverloadMinutes
 		options.UsageMonitorIntervalMinutes = cfg.Provider.UsageMonitor.IntervalMinutes
 	}
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: options, Readers: readers})
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }
 
 // newExecutionReadersFixture binds runtime readers after wrapping a nonnil
@@ -1068,7 +1068,7 @@ func TestRateLimitService_TempUnschedulableContextPreservesModelForPoolDependenc
 
 	provider := gatewaytestkit.ModelNotFoundProvider()
 	provider.Record.Credentials["pool_mode"] = true
-	ctx := requeststate.WithHealthModel(context.Background(), []string{"gpt-5.4"})
+	ctx := requeststate.WithExecutionHints(context.Background(), requeststate.ExecutionHints{HealthModel: "gpt-5.4"})
 
 	// With no model argument, pool health observation uses the contextual
 	// canonical model for cooldown scope.
@@ -1298,10 +1298,10 @@ func TestRateLimitService_ApplyProviderSchedulingThreshold_SetsTempUnschedulable
 	require.Equal(t, 1, providerRepo.TempCalls)
 	require.NotNil(t, provider.Record.TempUnschedulableUntil)
 	require.WithinDuration(t, until, *provider.Record.TempUnschedulableUntil, time.Second)
-	require.True(t, providercore.IsProviderSchedulingThresholdReason(providerRepo.LastTempReason))
 
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(providerRepo.LastTempReason), &payload))
+	require.Equal(t, providercore.ProviderSchedulingThresholdReasonSource, payload["source"])
 	require.Equal(t, capability.PlatformOpenAI, payload["platform"])
 	require.Equal(t, "7d", payload["window"])
 	require.Equal(t, float64(80), payload["threshold_percent"])
@@ -1403,7 +1403,9 @@ func TestRateLimitService_ApplyProviderSchedulingThreshold_FableOnlyLimitsFableM
 	require.Equal(t, 1, providerRepo.modelCalls)
 	require.Equal(t, providercore.AnthropicFableRateLimitKey, providerRepo.lastModelScope)
 	require.WithinDuration(t, until, providerRepo.lastModelReset, time.Second)
-	require.True(t, providercore.IsProviderSchedulingThresholdReason(providerRepo.lastModelReason))
+	var modelPayload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(providerRepo.lastModelReason), &modelPayload))
+	require.Equal(t, providercore.ProviderSchedulingThresholdReasonSource, modelPayload["source"])
 	require.False(t, gatewayprovider.ExecutionModelPolicy(provider).Schedulable(context.Background(), "claude-fable-5"))
 	require.False(t, gatewayprovider.ExecutionModelPolicy(provider).Schedulable(context.Background(), "claude-fable-5[1m]"))
 	require.True(t, gatewayprovider.ExecutionModelPolicy(provider).Schedulable(context.Background(), "claude-opus-4-8"))

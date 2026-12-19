@@ -192,7 +192,7 @@ func TestNeedsSetupFallsBackToFileDetectionWhenSkipSetupIsDisabled(t *testing.T)
 			name:         "config file exists",
 			skipSetupSet: true,
 			skipSetup:    "false",
-			markerFile:   ConfigFileName,
+			markerFile:   "config.yaml",
 			want:         false,
 		},
 		{
@@ -271,8 +271,9 @@ func TestWriteConfigFileUsesRuntimeDefaults(t *testing.T) {
 	cfg := &SetupConfig{Server: ServerConfig{Host: "127.0.0.1", Port: 8080, Mode: "release"}, Database: DatabaseConfig{SSLMode: "prefer"}, JWT: JWTConfig{Secret: strings.Repeat("x", 32), ExpireHour: 24}}
 	require.NoError(t, writeConfigFile(cfg))
 	t.Setenv("CONFIG_FILE", GetConfigFilePath())
-	loaded, err := config.Load()
+	loaded, err := config.LoadForBootstrap()
 	require.NoError(t, err)
+	require.NoError(t, loaded.Validate())
 	require.Equal(t, config.CurrentConfigVersion, loaded.ConfigVersion)
 	require.Equal(t, 5, loaded.UserDefaults.Concurrency)
 	require.Equal(t, cfg.SecretEncryptionKey, loaded.Security.SecretEncryptionKey)
@@ -297,8 +298,9 @@ func TestWriteConfigFileEnvironmentReferences(t *testing.T) {
 		require.NotContains(t, string(raw), value)
 	}
 	t.Setenv("CONFIG_FILE", GetConfigFilePath())
-	loaded, err := config.Load()
+	loaded, err := config.LoadForBootstrap()
 	require.NoError(t, err)
+	require.NoError(t, loaded.Validate())
 	require.Equal(t, values["DATABASE_PASSWORD"], loaded.Database.Password)
 	require.Equal(t, values["JWT_SECRET"], loaded.Auth.JWT.Secret)
 }
@@ -385,4 +387,63 @@ func TestNeedsSetupHonorsExplicitConfiguration(t *testing.T) {
 	require.False(t, NeedsSetup())
 	t.Setenv("CONFIG_FILE", t.TempDir())
 	require.False(t, NeedsSetup())
+}
+
+// TestAutoSetupEnabledNormalizesBooleanText verifies that AUTO_SETUP shares the
+// trimmed, case-insensitive boolean parsing rule with SKIP_SETUP.
+func TestAutoSetupEnabledNormalizesBooleanText(t *testing.T) {
+	for _, raw := range []string{"true", "1", "yes", "  TrUe ", "YES"} {
+		t.Setenv("AUTO_SETUP", raw)
+		require.True(t, AutoSetupEnabled(), "raw=%q", raw)
+	}
+	for _, raw := range []string{"", "false", "0", "no", "enabled"} {
+		t.Setenv("AUTO_SETUP", raw)
+		require.False(t, AutoSetupEnabled(), "raw=%q", raw)
+	}
+}
+
+// TestAutoSetupFromEnvValidatesBeforeProbingOrWriting ensures AutoSetupFromEnv
+// delegates through Install's validation and rejects invalid environment inputs
+// (or already-installed state) without writing config.yaml or .installed.
+func TestAutoSetupFromEnvValidatesBeforeProbingOrWriting(t *testing.T) {
+	cases := []struct {
+		name string            // subtest name
+		env  map[string]string // environment overrides
+		want string            // expected error substring
+	}{
+		{name: "invalid jwt expire hour", env: map[string]string{"JWT_EXPIRE_HOUR": "0"}, want: "JWT expire hour"},
+		{name: "short jwt secret", env: map[string]string{"JWT_SECRET": "short"}, want: "at least 32 bytes"},
+		{name: "invalid timezone", env: map[string]string{"TZ": "Mars/Olympus"}, want: "Invalid timezone"},
+		{name: "invalid server mode", env: map[string]string{"SERVER_MODE": "staging"}, want: "Invalid server mode"},
+		{name: "invalid database name", env: map[string]string{"DATABASE_DBNAME": "bad;drop"}, want: "Invalid database name"},
+		{name: "invalid totp encryption key", env: map[string]string{"TOTP_ENCRYPTION_KEY": "not-hex"}, want: "TOTP encryption key"},
+		{name: "short admin password", env: map[string]string{"ADMIN_PASSWORD": "   "}, want: "at least 8 characters"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("DATA_DIR", dir)
+			t.Setenv("CONFIG_FILE", "")
+			t.Setenv("SKIP_SETUP", "false")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			err := AutoSetupFromEnv()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.want)
+			require.NoFileExists(t, filepath.Join(dir, "config.yaml"))
+			require.NoFileExists(t, filepath.Join(dir, InstallLockFile))
+		})
+	}
+
+	t.Run("already installed", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DATA_DIR", dir)
+		t.Setenv("CONFIG_FILE", "")
+		t.Setenv("SKIP_SETUP", "false")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, InstallLockFile), []byte("installed\n"), 0o600))
+		err := AutoSetupFromEnv()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "already installed")
+	})
 }

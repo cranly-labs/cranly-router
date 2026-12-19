@@ -280,7 +280,6 @@ type wireFunctionCallItem struct {
 	CallID    string                    `json:"call_id"`            // call correlation identifier
 	Namespace string                    `json:"namespace,omitzero"` // optional tool namespace name
 	Name      string                    `json:"name"`               // invoked function name
-	Arguments string                    `json:"-"`                  // normalized JSON argument string
 	RawArgs   jsontext.Value            `json:"arguments"`          // raw wire JSON string or object arguments
 	Unknown   map[string]jsontext.Value `json:",embed"`             // unmodeled function_call item members
 }
@@ -770,14 +769,12 @@ func sanitizeResponsesToolName(raw string, maxBytes int) (string, bool) {
 	return cleaned, cleaned != raw
 }
 
-// flattenNamespaceToolName joins non-empty namespace and name strings with "__"
-// and sanitizes the combined identifier to fit within maxBytes. Non-positive
-// maxBytes values default to OpenAI's 64-byte function name limit.
+// flattenNamespaceToolName delegates namespace flattening to
+// ir.FlattenNamespaceToolName and sanitizes the resulting identifier to satisfy
+// OpenAI Responses' character set and maxBytes ceiling. Nonpositive maxBytes
+// values default to 64 bytes.
 func flattenNamespaceToolName(namespace, name string, maxBytes int) string {
-	joined := name
-	if namespace != "" {
-		joined = namespace + "__" + name
-	}
-	sanitized, _ := sanitizeResponsesToolName(joined, maxBytes)
+	flattened := ir.FlattenNamespaceToolName(namespace, name, maxBytes)
+	sanitized, _ := sanitizeResponsesToolName(flattened, maxBytes)
 	return sanitized
 }

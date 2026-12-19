@@ -23,7 +23,6 @@ import {
   apiKeyPreset,
   defaultCNBaseUrl,
   isCnProviderPlatform,
-  type CnApiProtocol,
   type EndpointSlotAddresses,
   type ProviderMode,
 } from '@/components/provider/form/providerEndpoints'
@@ -75,15 +74,23 @@ export type GeminiProviderType = 'official' | 'third_party'
 // ProviderFormMode selects create-dialog versus edit-dialog baseline defaults.
 export type ProviderFormMode = 'create' | 'edit'
 
+// supportsTLSFingerprintCapability reports whether a platform and credential type
+// pair supports simulated TLS client fingerprints.
+export function supportsTLSFingerprintCapability(
+  platform: ProviderPlatform | null | undefined,
+  type: ProviderType | null | undefined,
+): boolean {
+  if (!platform || !type) return false
+  return (
+    (platform === 'anthropic' && (type === 'oauth' || type === 'setup-token')) ||
+    (platform === 'openai' && type === 'oauth') ||
+    (platform === 'qoder' && type === 'cosy')
+  )
+}
+
 // supportsTLSFingerprint reports whether a persisted provider supports simulated TLS clients.
 export const supportsTLSFingerprint = (provider: Provider | null | undefined): boolean => {
-  return (
-    !!provider &&
-    ((provider.platform === 'anthropic' &&
-      (provider.type === 'oauth' || provider.type === 'setup-token')) ||
-      (provider.platform === 'openai' && provider.type === 'oauth') ||
-      (provider.platform === 'qoder' && provider.type === 'cosy'))
-  )
+  return !!provider && supportsTLSFingerprintCapability(provider.platform, provider.type)
 }
 
 // supportsProviderSchedulingThresholdOverridePlatform reports whether a platform
@@ -130,7 +137,6 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     geminiMixedToolsEnabled: ref(true), // Allow Google Search alongside client functions.
     geminiProviderType: ref<GeminiProviderType>('official'), // Gemini endpoint source selection.
     geminiAIStudioTier: ref<'aistudio_free' | 'aistudio_paid'>('aistudio_free'), // Official AI Studio tier.
-    editApiProtocol: ref<CnApiProtocol>('adaptive'), // CN endpoint editing protocol.
     editProviderMode: ref<ProviderMode>('payg'), // CN billing or OpenCode service mode.
     // Organization and project values apply to Zhipu Coding Plan credentials.
     editZhipuOrganization: ref(''), // Zhipu organization credential value.
@@ -265,9 +271,6 @@ export type ProviderFormDraft = ReturnType<typeof createProviderFormDraft>
 // createProviderEditDraft preserves the edit-mode factory signature for callers and tests.
 export const createProviderEditDraft = () => createProviderFormDraft('edit')
 
-// ProviderEditDraft aliases ProviderFormDraft for edit-dialog consumers.
-export type ProviderEditDraft = ProviderFormDraft
-
 // resetQuotaScheduleDraft clears local spending limits and their reset schedule fields.
 export function resetQuotaScheduleDraft(draft: ProviderFormDraft) {
   draft.editQuotaLimit.value = null
@@ -336,7 +339,7 @@ export function resetPlatformScopedDraft(
     newPlatform === 'gemini' && draft.geminiProviderType.value === 'third_party'
       ? ''
       : isCnProviderPlatform(newPlatform)
-        ? defaultCNBaseUrl(newPlatform, draft.editProviderMode.value, draft.editApiProtocol.value)
+        ? defaultCNBaseUrl(newPlatform, draft.editProviderMode.value, 'adaptive')
         : apiKeyPreset(newPlatform).defaultBaseUrl
   draft.allowedModels.value = []
   draft.modelMappings.value = []
@@ -454,7 +457,6 @@ export function resetProviderFormDraft(
   draft.upstreamProtocols.value = undefined
   draft.imageModes.value = readImageStreamModes()
   draft.editProviderMode.value = 'payg'
-  draft.editApiProtocol.value = 'adaptive'
   draft.editZhipuOrganization.value = ''
   draft.editZhipuProject.value = ''
   draft.editAdaptiveBaseUrls.value = { chat_completions: '', anthropic: '', responses: '' }

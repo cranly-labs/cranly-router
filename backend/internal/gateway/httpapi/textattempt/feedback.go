@@ -1,16 +1,11 @@
 package textattempt
 
 import (
-	"context"
-	"errors"
-	"net/http"
-
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -22,14 +17,15 @@ import (
 // and optional TTFT latency drive feedback independently of completion
 // recording.
 func (b *textSession) Success() {
+	if b.isCountTokens() {
+		return
+	}
 	var ttft *int
 	if b.result != nil {
 		ttft = b.result.Timings.TTFTMs()
 		if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders != nil {
 			b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders(b.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
 		}
-	} else if b.nativeResult != nil {
-		ttft = b.nativeResult.Timings.TTFTMs()
 	}
 	succeeded := b.result.SucceededForScheduling()
 	b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), succeeded, ttft, 0)
@@ -100,25 +96,10 @@ func (b *textSession) rebindEscapedStickySession() {
 }
 
 // shouldSkipScheduleFailure reports whether a failed attempt stems
-// from client validation, cancellation, or shared configuration rather than
-// upstream provider health. Callers skip negative EWMA feedback when this check
-// returns true so malformed payloads or caller disconnects do not degrade
-// healthy providers.
+// from client validation, cancellation, local policy, or shared configuration
+// rather than upstream provider health.
 func shouldSkipScheduleFailure(err error, statusCode int) bool {
-	if routing.IsModelAttributeError(err) || gatewayhttp.IsAnthropicBetaBlockedError(err) || errors.Is(err, context.Canceled) {
-		return true
-	}
-	if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
-		return true
-	}
-	if failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
-		return !failoverErr.ShouldReportProviderScheduleFailure() ||
-			failoverErr.Scope == failover.GatewayFailureScopeRequest ||
-			failoverErr.Scope == failover.GatewayFailureScopeShared
-	}
-	return statusCode == http.StatusBadRequest ||
-		statusCode == http.StatusRequestEntityTooLarge ||
-		statusCode == http.StatusUnprocessableEntity
+	return gatewayhttp.IsAnthropicBetaBlockedError(err) || !failover.IsProviderFault(err, statusCode)
 }
 
 func (b *textSession) Completed(switchCount int) {

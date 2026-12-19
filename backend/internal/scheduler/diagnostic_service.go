@@ -340,15 +340,9 @@ func (s *DiagnosticService) diagnosticHardFilterReason(ctx context.Context, a *D
 // and the underlying provider observations remain borrowed from the diagnostic
 // input.
 func partitionDiagnosticSubscriptionProviders(providers []*DiagnosticProvider) ([]*DiagnosticProvider, []*DiagnosticProvider) {
-	var subscribed, regular []*DiagnosticProvider
-	for _, a := range providers {
-		if a != nil && a.SubscriptionPriority {
-			subscribed = append(subscribed, a)
-		} else {
-			regular = append(regular, a)
-		}
-	}
-	return subscribed, regular
+	return partitionBySubscription(providers, func(a *DiagnosticProvider) bool {
+		return a.SubscriptionPriority
+	})
 }
 
 // quotaHeadroom reads platform headroom using the provider's invocation
@@ -910,13 +904,7 @@ func (s *DiagnosticService) LoadMap(ctx context.Context, providers []*Diagnostic
 			loads = append(loads, ProviderWithConcurrency{ID: provider.ID, MaxConcurrency: provider.LoadFactor})
 		}
 	}
-	loadMap, err := s.concurrencyService.GetProvidersLoadBatch(ctx, loads)
-	// Observation failure leaves hard-eligible candidates available. Returning an
-	// empty map makes the shared scorer use unknown load and queue factors.
-	if err != nil || loadMap == nil {
-		return map[int64]*ProviderLoadInfo{}
-	}
-	return loadMap
+	return fetchProviderLoadMap(ctx, s.concurrencyService, loads)
 }
 
 // diagnosticContext trims the requested model and records simulated affinity
@@ -1030,29 +1018,6 @@ func diagnosticSubscriptionPriorityPool(
 		}
 	}
 	return subscriptionProviders, deferred, true
-}
-
-// diagnosticHardStickyPolicyOutcome resolves simulated affinity against an
-// already eligible provider list. Weighted mode reports affinity signals
-// without forcing a provider, with previous-response support limited to OpenAI
-// records found in that list. Hard mode gives supported previous-response
-// affinity precedence over session affinity.
-//
-// A forced previous-response provider leaves session affinity unreached.
-// Otherwise shared feedback can escape the session binding before its
-// eligibility is considered; a remaining eligible binding is forced first.
-// Unsupported or absent previous-response records are reported as ignored.
-// This simulated decision supplies display probabilities and uses no session
-// hash or stored response binding.
-func diagnosticHardStickyPolicyOutcome(
-	providers []*DiagnosticProvider,
-	group *DiagnosticGroup,
-	request AdvancedSchedulerScoreDiagnosticRequest,
-	effective policy.EffectiveSettings,
-	stats *RuntimeStats,
-	escapeConfig policy.StickyEscapeConfig,
-) diagnosticPolicyOutcome {
-	return diagnosticHardStickyPolicyOutcomeAt(providers, group, request, effective, stats, escapeConfig, time.Time{}, "")
 }
 
 // diagnosticHardStickyPolicyOutcomeAt evaluates simulated hard affinity at now

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -55,8 +54,8 @@ func TestQoderNativeChainCompletionFailures(t *testing.T) {
 			body := []byte(`{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 			// Execute the prepared Qoder attempt directly and feed its partial
 			// usage-bearing result into completion recording.
-			executor, input := platform.Runtime.PrepareQoderTarget(gatewayhttp.QoderRequestMetadata(nil), provider, body, protocol.ProtocolOpenAIChatCompletions, "auto")
-			r, err := executor.Execute(context.Background(), input, &gateway.OutputTracker{Sink: gatewayhttp.ResponseSink{Writer: rec}})
+			executor, input := platform.Runtime.PrepareQoderTargetWithContext(t.Context(), gatewayhttp.QoderRequestMetadata(nil), provider, body, protocol.ProtocolOpenAIChatCompletions, "auto")
+			r, err := executor.Execute(context.Background(), input, gatewayhttp.ResponseSink{Writer: rec})
 			require.Error(t, err)
 			require.True(t, r.Served && r.HasUsage)
 			completionErr := completion.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{

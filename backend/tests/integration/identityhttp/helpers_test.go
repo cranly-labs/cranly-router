@@ -254,7 +254,7 @@ type authHTTPFixture struct {
 	// googleIDTokenVerifier is read through googleVerifierFixture on each call. A
 	// nil interface selects GoogleAPIIDTokenVerifier; tests can install an
 	// override after construction and before request dispatch.
-	googleIDTokenVerifier provider.GoogleIDTokenVerifier
+	googleIDTokenVerifier identitycore.GoogleIDTokenVerifier
 }
 
 // googleVerifierFixture resolves the fixture's current Google verifier at each
@@ -2403,7 +2403,7 @@ func newAuthSettingsFixture(repo settings.Repository, cfg *config.Config) *authS
 		cfg = &config.Config{}
 	}
 	store := settings.New(repo)
-	oauth := identitycore.NewOAuthSettings(store, &identitycore.OAuthSettingsDefaults{LinuxDo: cfg.Auth.OAuth.LinuxDo, DingTalk: cfg.Auth.OAuth.DingTalk.IdentityDefaults(), OIDC: cfg.Auth.OAuth.OIDC, WeChat: cfg.Auth.OAuth.WeChat.IdentityDefaults(), GitHubOAuth: cfg.Auth.OAuth.GitHub, GoogleOAuth: cfg.Auth.OAuth.Google}, provider.ResolveSettingsOIDCMetadata)
+	oauth := identitycore.NewOAuthSettings(store, &identitycore.OAuthSettingsDefaults{LinuxDo: cfg.Auth.OAuth.LinuxDo, DingTalk: cfg.Auth.OAuth.DingTalk.IdentityDefaults(), OIDC: cfg.Auth.OAuth.OIDC, WeChat: cfg.Auth.OAuth.WeChat.IdentityDefaults(), GitHubOAuth: cfg.Auth.OAuth.GitHub, GoogleOAuth: cfg.Auth.OAuth.Google}, provider.NewSettingsOIDCMetadataResolver(false, true))
 	grants := identitycore.NewGrantSettings(store, identitycore.GrantSettingsOptions{DefaultBalance: cfg.UserDefaults.Balance, DefaultConcurrency: cfg.UserDefaults.Concurrency})
 	value := &authSettingsFixture{RuntimeSettings: identitycore.NewRuntimeSettings(store), GrantSettings: grants, DisplaySettings: site.NewDisplaySettings(store, func() string { return cfg.Site.FrontendURL }), oauth: oauth, promotion: promotion.NewRuntimeSettings(store), backend: admission.NewBackendMode(store, nil)}
 	value.public = site.NewPublicService(site.NewInputSource(store, site.PublicInputOptions{Auth: func(raw map[string]string) site.PublicAuth {
@@ -2413,7 +2413,7 @@ func newAuthSettingsFixture(repo settings.Repository, cfg *config.Config) *authS
 	}, Usage: func(raw map[string]string) site.PublicUsage {
 		v := usage.ParseRankingSettings(raw)
 		return site.PublicUsage{Limit: v.Limit, Enabled: v.Enabled, SortBy: string(v.SortBy), ShowTotalTokens: v.ShowTotalTokens, ShowRequests: v.ShowRequests, ShowActualCost: v.ShowActualCost}
-	}, Version: store.Version}), timezone.NewCalendar(time.Local), "")
+	}, Version: func() string { return "" }}), timezone.NewCalendar(time.Local), "")
 	rules := gateway.AdminSettingsRules{GrokDefaultTextModel: grok.DefaultTextModel, NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, ValidateClaudePromptBlocks: anthropic.ValidateClaudeOAuthSystemPromptBlocksConfig}
 	read := composite.ReadOptions{OAuth: oauth, Gateway: rules, Scheduler: scheduler.DefaultAdminSettingsDefaults(), DefaultBalance: func() float64 { return cfg.UserDefaults.Balance }, DefaultConcurrency: func() int { return cfg.UserDefaults.Concurrency }, Forwarded: func() runtimeconfig.ForwardedInput {
 		v := cfg.ForwardedClientIPSettings()

@@ -11,9 +11,6 @@ const (
 	SwitchProvider
 	ReopenCandidates
 
-	// MaxSameProviderRetries is the default same-provider retry limit.
-	// Callers may override it with the provider pool retry count.
-	MaxSameProviderRetries = 3
 	// SameProviderRetryDelay is the default interval between attempts on one provider.
 	SameProviderRetryDelay = 500 * time.Millisecond
 	// MaxRequestScopedRetryDelay caps exponential backoff for request-scoped
@@ -250,10 +247,12 @@ func SleepWithContext(ctx context.Context, d time.Duration) bool {
 	}
 	// Cancellation interrupts the caller's backoff so another upstream attempt
 	// cannot start merely because its normal retry delay has yet to elapse.
+	timer := time.NewTimer(d)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(d):
+	case <-timer.C:
 		return true
 	}
 }

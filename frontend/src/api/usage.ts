@@ -1,4 +1,9 @@
 import { apiClient } from './client'
+import {
+  executeIdempotent,
+  fingerprintIdempotencyPayload,
+  IDEMPOTENCY_KEY_HEADER,
+} from './idempotency'
 import { buildApiUrl, buildGatewayUrl } from './url'
 import type {
   UsageLog,
@@ -372,16 +377,6 @@ export async function getMyErrorDetail(id: number): Promise<UserErrorRequestDeta
 }
 
 /**
- * buildExportIdempotencyKey generates a unique Idempotency-Key header value for
- * export task creation requests when the caller omits an explicit replay key.
- */
-export function buildExportIdempotencyKey(prefix = 'usage-export'): string {
-  const token =
-    globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  return `${prefix}-${token}`
-}
-
-/**
  * listExportTasks retrieves paginated background CSV export tasks owned by the
  * authenticated user. Callers may cancel in-flight polls via AbortSignal.
  */
@@ -412,11 +407,20 @@ export async function createExportTask(
     idempotencyKey?: string // Optional caller-managed idempotency replay token.
   },
 ): Promise<UsageExportTask> {
-  const idempotencyKey = options?.idempotencyKey || buildExportIdempotencyKey('user-usage-export')
-  const { data } = await apiClient.post<UsageExportTask>('/usage/export-tasks', payload, {
-    headers: { 'Idempotency-Key': idempotencyKey },
-  })
-  return data
+  return executeIdempotent(
+    {
+      scope: 'user:usage-export-create',
+      keyPrefix: 'user-usage-export',
+      operationKey: fingerprintIdempotencyPayload(payload),
+      idempotencyKey: options?.idempotencyKey,
+    },
+    async (idempotencyKey) => {
+      const { data } = await apiClient.post<UsageExportTask>('/usage/export-tasks', payload, {
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
+      })
+      return data
+    },
+  )
 }
 
 /**
@@ -508,13 +512,9 @@ export const usageAPI = {
   getDashboardSnapshotV2,
   getDashboardApiKeysUsage,
   listMyErrorRequests,
-  getMyErrorDetail,
   listExportTasks,
   createExportTask,
   cancelExportTask,
   createExportDownloadTicket,
   triggerExportDownloadUrl,
-  fetchGatewayKeyUsage,
 }
-
-export default usageAPI

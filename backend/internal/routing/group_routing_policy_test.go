@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Group admission rules remain usable while shared pricing cards, billing
@@ -32,7 +34,7 @@ func (s *policyPriceStore) ListAll(context.Context) ([]PricingConfig, error) { r
 
 // GetGroupPlatforms supplies OpenAI labels for groups 1 and 2.
 func (s *policyPriceStore) GetGroupPlatforms(context.Context, []int64) (map[int64]string, error) {
-	return map[int64]string{1: PlatformOpenAI, 2: PlatformOpenAI}, nil
+	return map[int64]string{1: capability.PlatformOpenAI, 2: capability.PlatformOpenAI}, nil
 }
 
 // TestPricingChangesDoNotChangeGroupPolicy mutates price cards, billing
@@ -47,7 +49,7 @@ func TestPricingChangesDoNotChangeGroupPolicy(t *testing.T) {
 			Enabled: true, RestrictModels: true, RestrictionModelSource: BillingModelSourceGroupMapped,
 			AllowedModels:  []string{"gpt-allowed"},
 			ModelMapping:   map[string]string{"alias": "gpt-allowed"},
-			FeaturesConfig: map[string]any{"web_search_emulation": map[string]any{PlatformOpenAI: true}},
+			FeaturesConfig: map[string]any{"web_search_emulation": map[string]any{capability.PlatformOpenAI: true}},
 		}}
 	}
 	service := NewPricingConfigService(store, nil, PricingConfigOptions{ReadGroup: func(_ context.Context, id int64) (*Group, error) { return groups[id], nil }})
@@ -61,7 +63,7 @@ func TestPricingChangesDoNotChangeGroupPolicy(t *testing.T) {
 		require.True(t, service.IsModelRestricted(ctx, id, "gpt-denied"))
 		policy, err := service.GetGroupPolicy(ctx, id)
 		require.NoError(t, err)
-		require.True(t, policy.IsWebSearchEmulationEnabled(PlatformOpenAI))
+		require.True(t, policy.IsWebSearchEmulationEnabled(capability.PlatformOpenAI))
 	}
 	assertPolicy(1)
 	store.configs[0].ModelPricing = []ModelPricingEntry{{Models: []string{"gpt-denied"}}}
@@ -115,6 +117,25 @@ func TestGroupPolicyAllowlistAndSnapshot(t *testing.T) {
 	require.True(t, view.IsModelRestricted("anything"))
 	view.RestrictModels = false
 	require.False(t, view.IsModelRestricted("anything"))
+}
+
+// TestGroupPolicyResolveModel_PrefersLongestWildcard verifies that overlapping
+// case-insensitive wildcard rules select the longest matching prefix rather
+// than the lexically earliest pattern.
+func TestGroupPolicyResolveModel_PrefersLongestWildcard(t *testing.T) {
+	view := &GroupPolicyView{
+		GroupRoutingPolicy: GroupRoutingPolicy{
+			Enabled: true,
+			ModelMapping: map[string]string{
+				"gpt-*":  "broad",
+				"gpt-4*": "narrow",
+			},
+		},
+	}
+	for range 50 {
+		require.Equal(t, "narrow", view.ResolveModel("GPT-4o"))
+		require.Equal(t, "broad", view.ResolveModel("gpt-5"))
+	}
 }
 
 // TestGroupPolicyReadFailureDoesNotAllowRequests injects a group read error

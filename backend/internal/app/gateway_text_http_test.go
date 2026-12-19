@@ -1114,8 +1114,8 @@ func TestOpsRecoveredCredentialFailoverDoesNotCreateRequestError(t *testing.T) {
 	require.Equal(t, http.StatusOK, job.entry.StatusCode)
 	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), job.entry.ErrorPhase)
 	require.NotNil(t, job.entry.UpstreamErrorsJSON)
-	events, err := opscore.ParseOpsUpstreamErrors(*job.entry.UpstreamErrorsJSON)
-	require.NoError(t, err)
+	var events []*opscore.OpsUpstreamErrorEvent
+	require.NoError(t, json.Unmarshal([]byte(*job.entry.UpstreamErrorsJSON), &events))
 	require.Len(t, events, 2)
 	require.Equal(t, string(failover.GatewayFailureStageProviderAuth), events[1].Stage)
 }
@@ -1617,7 +1617,7 @@ func TestOpenAIRecordCyberWarning_RecordsStructuredResponseBody(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	gatewayhttp.SetOpenAICyberWarningRequestSnapshot(c, moderation.ContentModerationProtocolOpenAIResponses, []byte(`{"model":"gpt-5.4","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"bad cyber prompt"}]}]}`))
 	apiKey := &apikey.APIKey{
 		ID:     101,

@@ -1,6 +1,7 @@
 package clientmeta
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,13 +10,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // claudeCodeMetadataUserIDJSON supplies a valid JSON identity for monitor and
 // billing-attribution fixtures that omit the ordinary identity prompt.
 const claudeCodeMetadataUserIDJSON = `{"device_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","account_uuid":"","session_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}`
+
+type testHaikuProbeKey struct{}
 
 // TestSystemPromptSimilarity supplies identity and auxiliary templates
 // alongside unrelated or empty text. Whitespace variants and supported
@@ -47,7 +49,7 @@ func TestSystemPromptSimilarity(t *testing.T) {
 					map[string]any{"type": "text", "text": tt.prompt},
 				},
 			}
-			result := v.hasClaudeCodeSystemPrompt(body)
+			result, _ := v.matchClaudeCodeSystemPrompt(body)
 			require.Equal(t, tt.want, result, "提示词: %q", tt.prompt)
 		})
 	}
@@ -96,7 +98,7 @@ func TestClaudeCodeValidationInputPreservesGateOrder(t *testing.T) {
 		{"models bypass", ClaudeCodeValidationInput{Path: "/v1/models", UserAgent: "claude-cli/2.1.156"}, true},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, validator.Validate(tc.input, nil)) })
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, validateClaudeCodeForTest(validator, tc.input, nil)) })
 	}
 }
 
@@ -162,7 +164,7 @@ func TestValidate_NonMessagesPath_UAOnly(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("User-Agent", "claude-cli/1.0.0")
 
-	result := v.Validate(claudeCodeInputFixture(req), nil)
+	result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), nil)
 	require.True(t, result, "非 messages 路径只需 UA 匹配")
 }
 
@@ -175,7 +177,7 @@ func TestValidate_NonMessagesPath_InvalidUA(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("User-Agent", "curl/7.64.1")
 
-	result := v.Validate(claudeCodeInputFixture(req), nil)
+	result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), nil)
 	require.False(t, result, "UA 不匹配时应返回 false")
 }
 
@@ -191,7 +193,7 @@ func TestValidate_MessagesPath_FullValid(t *testing.T) {
 	req.Header.Set("anthropic-beta", "max-tokens-3-5-sonnet-2024-07-15")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	result := v.Validate(claudeCodeInputFixture(req), validClaudeCodeBody())
+	result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), validClaudeCodeBody())
 	require.True(t, result, "完整有效请求应通过")
 }
 
@@ -220,7 +222,7 @@ func TestValidate_MessagesPath_MissingHeaders(t *testing.T) {
 			req.Header.Set("anthropic-version", "2023-06-01")
 			req.Header.Del(tt.missingHeader)
 
-			result := v.Validate(claudeCodeInputFixture(req), body)
+			result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), body)
 			require.False(t, result, "缺少 %s 应返回 false", tt.missingHeader)
 		})
 	}
@@ -264,7 +266,7 @@ func TestValidate_MessagesPath_InvalidMetadataUserID(t *testing.T) {
 				body["metadata"] = tt.metadata
 			}
 
-			result := v.Validate(claudeCodeInputFixture(req), body)
+			result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), body)
 			require.False(t, result, "metadata.user_id: %v", tt.metadata)
 		})
 	}
@@ -296,7 +298,7 @@ func TestValidate_MessagesPath_InvalidSystemPrompt(t *testing.T) {
 		},
 	}
 
-	result := v.Validate(claudeCodeInputFixture(req), body)
+	result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), body)
 	require.False(t, result, "无关系统提示词应返回 false")
 }
 
@@ -310,11 +312,11 @@ func TestValidate_MaxTokensOneHaikuBypass(t *testing.T) {
 	req.Header.Set("User-Agent", "claude-cli/1.0.0")
 	// Mark the reduced probe form before fixture extraction. Omitting ordinary
 	// Messages headers makes acceptance depend on the contextual bypass and valid CLI header.
-	ctx := requeststate.WithIsMaxTokensOneHaikuRequest(req.Context(), true)
+	ctx := context.WithValue(req.Context(), testHaikuProbeKey{}, true)
 	req = req.WithContext(ctx)
 
 	// The probe bypass accepts a body without a system prompt.
-	result := v.Validate(claudeCodeInputFixture(req), map[string]any{"model": "claude-3-haiku", "max_tokens": 1})
+	result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), map[string]any{"model": "claude-3-haiku", "max_tokens": 1})
 	require.True(t, result, "max_tokens=1+haiku 探测请求应绕过严格验证")
 }
 
@@ -330,7 +332,7 @@ func TestValidate_NilBody_MessagesPath(t *testing.T) {
 	req.Header.Set("anthropic-beta", "beta")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	result := v.Validate(claudeCodeInputFixture(req), nil)
+	result := validateClaudeCodeForTest(v, claudeCodeInputFixture(req), nil)
 	require.False(t, result, "nil body 的 messages 请求应返回 false")
 }
 
@@ -421,9 +423,9 @@ func TestClaudeCodeValidator_ProbeBypass(t *testing.T) {
 	validator := NewClaudeCodeValidator()
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
 	req.Header.Set("User-Agent", "claude-cli/1.2.3 (darwin; arm64)")
-	req = req.WithContext(requeststate.WithIsMaxTokensOneHaikuRequest(req.Context(), true))
+	req = req.WithContext(context.WithValue(req.Context(), testHaikuProbeKey{}, true))
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model":      "claude-haiku-4-5",
 		"max_tokens": 1,
 	})
@@ -437,9 +439,9 @@ func TestClaudeCodeValidator_ProbeBypassRequiresUA(t *testing.T) {
 	validator := NewClaudeCodeValidator()
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
 	req.Header.Set("User-Agent", "curl/8.0.0")
-	req = req.WithContext(requeststate.WithIsMaxTokensOneHaikuRequest(req.Context(), true))
+	req = req.WithContext(context.WithValue(req.Context(), testHaikuProbeKey{}, true))
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model":      "claude-haiku-4-5",
 		"max_tokens": 1,
 	})
@@ -455,7 +457,7 @@ func TestClaudeCodeValidator_MessagesWithoutProbeStillNeedStrictValidation(t *te
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
 	req.Header.Set("User-Agent", "claude-cli/1.2.3 (darwin; arm64)")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model":      "claude-haiku-4-5",
 		"max_tokens": 1,
 	})
@@ -471,7 +473,7 @@ func TestClaudeCodeValidator_CountTokensPathUAOnly(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages/count_tokens", nil)
 	req.Header.Set("User-Agent", "claude-cli/2.1.156 (Claude Code)")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-opus-4-8",
 	})
 	require.True(t, ok)
@@ -485,7 +487,7 @@ func TestClaudeCodeValidator_CountTokensPathRequiresUA(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages/count_tokens", nil)
 	req.Header.Set("User-Agent", "curl/8.0.0")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-opus-4-8",
 	})
 	require.False(t, ok)
@@ -502,7 +504,7 @@ func TestClaudeCodeValidator_MessagesPathFullValid(t *testing.T) {
 	req.Header.Set("anthropic-beta", "claude-code-20250219")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model":  "claude-opus-4-8",
 		"stream": true,
 		"system": []any{
@@ -541,7 +543,7 @@ func TestClaudeCodeValidator_BillingBlockRecognizedWithoutIdentityPrompt(t *test
 
 	// Billing attribution accompanies a monitor block that also satisfies its
 	// own recognizer. The request fixture exercises their combined accepted form.
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-3-5-haiku-20241022",
 		"system": []any{
 			map[string]any{
@@ -662,13 +664,13 @@ func TestClaudeCodeValidator_SecurityMonitorWithoutBillingBlock(t *testing.T) {
 		{
 			name:       "opening sentence alone",
 			headers:    validHeaders,
-			body:       validBody(ClaudeCodeSecurityMonitorPrefix),
+			body:       validBody(claudeCodeSecurityMonitorPromptPrefix),
 			wantAccept: false,
 		},
 		{
 			name:    "opening sentence plus arbitrary altered suffix",
 			headers: validHeaders,
-			body: validBody(ClaudeCodeSecurityMonitorPrefix + "\n\n" +
+			body: validBody(claudeCodeSecurityMonitorPromptPrefix + "\n\n" +
 				strings.Repeat("This is arbitrary altered classifier content. ", 300)),
 			wantAccept: false,
 		},
@@ -735,7 +737,7 @@ func TestClaudeCodeValidator_SecurityMonitorWithoutBillingBlock(t *testing.T) {
 				req.Header.Set(name, value)
 			}
 
-			require.Equal(t, tt.wantAccept, validator.Validate(claudeCodeInputFixture(req), tt.body))
+			require.Equal(t, tt.wantAccept, validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), tt.body))
 		})
 	}
 }
@@ -762,7 +764,7 @@ func TestClaudeCodeValidator_BillingBlockVSCodeEntrypointRecognized(t *testing.T
 	req.Header.Set("anthropic-beta", "claude-code-20250219")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-opus-4-8",
 		"system": []any{
 			map[string]any{
@@ -794,7 +796,7 @@ func TestClaudeCodeValidator_BillingBlockWithoutEntrypointFallsThrough(t *testin
 	req.Header.Set("anthropic-version", "2023-06-01")
 
 	// Without cc_entrypoint or identity text, template matching rejects this request.
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-3-5-haiku-20241022",
 		"system": []any{
 			map[string]any{
@@ -825,7 +827,7 @@ func TestClaudeCodeValidator_BillingBlockStillRequiresClaudeCodeUA(t *testing.T)
 	req.Header.Set("anthropic-version", "2023-06-01")
 
 	// A billing block cannot bypass the initial claude-cli User-Agent check.
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-3-5-haiku-20241022",
 		"system": []any{
 			map[string]any{
@@ -854,7 +856,7 @@ func TestClaudeCodeValidator_BillingBlockRecognizedWithoutCCH(t *testing.T) {
 	req.Header.Set("anthropic-beta", "claude-code-20250219")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-3-5-haiku-20241022",
 		"system": []any{
 			map[string]any{
@@ -885,7 +887,7 @@ func TestClaudeCodeValidator_NoCCHBlockStillRequiresClaudeCodeUA(t *testing.T) {
 	req.Header.Set("anthropic-beta", "claude-code-20250219")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model": "claude-3-5-haiku-20241022",
 		"system": []any{
 			map[string]any{
@@ -909,7 +911,7 @@ func TestClaudeCodeValidator_MessagesPathRejectsNonClaudeCodeUA(t *testing.T) {
 	req.Header.Set("anthropic-beta", "claude-code-20250219")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model":  "claude-opus-4-8",
 		"stream": true,
 		"system": []any{
@@ -937,7 +939,7 @@ func TestClaudeCodeValidator_MessagesPathWithoutSystemPromptStillRejected(t *tes
 	req.Header.Set("anthropic-beta", "claude-code-20250219")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), map[string]any{
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), map[string]any{
 		"model":  "claude-opus-4-8",
 		"stream": true,
 		"messages": []any{
@@ -958,15 +960,21 @@ func TestClaudeCodeValidator_NonMessagesPathUAOnly(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/models", nil)
 	req.Header.Set("User-Agent", "claude-cli/1.2.3 (darwin; arm64)")
 
-	ok := validator.Validate(claudeCodeInputFixture(req), nil)
+	ok := validateClaudeCodeForTest(validator, claudeCodeInputFixture(req), nil)
 	require.True(t, ok)
+}
+
+// validateClaudeCodeForTest checks Claude Code format acceptance via ClassifyRequest.
+func validateClaudeCodeForTest(v *ClaudeCodeValidator, input ClaudeCodeValidationInput, body map[string]any) bool {
+	_, ok := v.ClassifyRequest(input, body)
+	return ok
 }
 
 // claudeCodeInputFixture extracts validation headers, path, and the contextual
 // probe flag from a nonnil HTTP request. An absent flag becomes false, matching
 // ordinary Messages validation before a caller identifies a probe.
 func claudeCodeInputFixture(r *http.Request) ClaudeCodeValidationInput {
-	bypass, _ := requeststate.IsMaxTokensOneHaikuRequestFromContext(r.Context())
+	bypass, _ := r.Context().Value(testHaikuProbeKey{}).(bool)
 	return ClaudeCodeValidationInput{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), XApp: r.Header.Get("X-App"), AnthropicBeta: r.Header.Get("anthropic-beta"), AnthropicVersion: r.Header.Get("anthropic-version"), MaxTokensOneHaiku: bypass}
 }
 

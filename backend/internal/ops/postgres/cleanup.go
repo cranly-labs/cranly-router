@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 	infra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/ops/maintenance"
 )
 
 // cleanup.go executes retention cleanup through table truncation or throttled
@@ -110,17 +112,23 @@ func deleteOldRowsByCTID(
 		where = fmt.Sprintf("%s < $1::date", timeColumn)
 	}
 
+	// ops_job_heartbeats is keyed by job_name instead of a serial id column.
+	orderKey := "id"
+	if table == "ops_job_heartbeats" {
+		orderKey = "job_name"
+	}
+
 	q := fmt.Sprintf(`
 WITH batch AS MATERIALIZED (
 	  SELECT ctid AS row_ctid FROM %s
 	  WHERE %s
-	  ORDER BY %s ASC, id ASC
+	  ORDER BY %s ASC, %s ASC
 	  LIMIT $2
 )
 DELETE FROM %s AS target
 USING batch
 WHERE target.ctid = batch.row_ctid
-`, table, where, timeColumn, table)
+`, table, where, timeColumn, orderKey, table)
 
 	// Commit each selected CTID batch independently through ExecContext; later
 	// errors cannot roll back completed batches already counted in this result.
@@ -243,12 +251,53 @@ func NewCleanupStore(db *sql.DB) ops.CleanupBackend {
 	return &CleanupStore{&Advisory{db}, db}
 }
 
+// TryAcquireDatabaseHeavyLock attempts the shared database-heavy advisory lock
+// and verifies no unexpired global system operation lock is currently active in
+// idempotency_records. Acquiring the non-blocking advisory lock first preserves
+// a single lock order with SystemOperationLockService while preventing concurrent
+// backup, restore, cleanup, and update/restart work.
+func TryAcquireDatabaseHeavyLock(ctx context.Context, db *sql.DB) (func(), bool, error) {
+	release, acquired, err := infra.TryAcquireDBAdvisoryLockWithError(ctx, db, infra.HashAdvisoryLockID(maintenance.DatabaseHeavyLockName))
+	if err != nil || !acquired {
+		return nil, false, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var active bool
+	err = db.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (
+			SELECT 1
+			FROM idempotency_records
+			WHERE scope = $1
+				AND idempotency_key_hash = $2
+				AND status = 'processing'
+				AND locked_until IS NOT NULL
+				AND locked_until > $3
+		)`,
+		maintenance.SystemOperationLockScope,
+		idempotency.HashIdempotencyKey(maintenance.SystemOperationLockKey),
+		time.Now(),
+	).Scan(&active)
+	if err != nil {
+		release()
+		return nil, false, fmt.Errorf("check active system operation lock: %w", err)
+	}
+	if active {
+		release()
+		return nil, false, nil
+	}
+	return release, true, nil
+}
+
 // AcquireMaintenance attempts the shared database-heavy maintenance session
-// lock through the borrowed pool. Contention returns no acquisition, errors
-// remain visible, and a successful caller invokes release once after protected
-// work; cleanup errors in that callback are suppressed.
+// lock through the borrowed pool and rejects admission while a global system
+// operation lock is active. Contention returns no acquisition, errors remain
+// visible, and a successful caller invokes release once after protected work;
+// cleanup errors in that callback are suppressed.
 func (s *CleanupStore) AcquireMaintenance(ctx context.Context) (func(), bool, error) {
-	return infra.TryAcquireDBAdvisoryLockWithError(ctx, s.db, infra.HashAdvisoryLockID("maintenance:database-heavy"))
+	return TryAcquireDatabaseHeavyLock(ctx, s.db)
 }
 
 // RunTarget delegates the trusted table and column to truncation or old-row

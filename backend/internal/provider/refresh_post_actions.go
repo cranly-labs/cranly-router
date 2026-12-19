@@ -51,8 +51,6 @@ type RefreshPostActions struct {
 	// disables SyncProvider on a health comparison conflict while retaining Invalidate,
 	// so an observed stale record cannot overwrite a newer scheduling snapshot.
 	Invalidate, SyncProvider func(context.Context, *Record) error
-	// optional runtime pause deletion
-	DeleteCooldown func(context.Context, int64) error
 	// ClearBlock is callable after a matched health clear. NeedsReauth and
 	// ClearReauth are callable when the Grok follow-up reaches them; the predicate
 	// selects whether the stored reauthentication hint needs clearing.
@@ -94,6 +92,9 @@ func (s *RefreshPostActions) Run(ctx context.Context, provider *Record) {
 		} else if applied {
 			provider.Status = StatusActive
 			provider.ErrorMessage = ""
+			if provider.Version > 0 {
+				provider.Version++
+			}
 			s.Info("token_refresh.cleared_missing_project_id_error", "provider_id", provider.ID)
 			s.ClearBlock(provider.ID)
 		} else {
@@ -110,18 +111,13 @@ func (s *RefreshPostActions) Run(ctx context.Context, provider *Record) {
 		} else if applied {
 			provider.TempUnschedulableUntil = nil
 			provider.TempUnschedulableReason = ""
+			if provider.Version > 0 {
+				provider.Version++
+			}
 			s.Info("token_refresh.cleared_temp_unschedulable", "provider_id", provider.ID)
 			s.ClearBlock(provider.ID)
 		} else {
 			changed = true
-		}
-		// Distinguish a comparison conflict from storage failure: the conflict
-		// protects newer runtime cache state, while a write error still permits
-		// the existing best-effort deletion path for the observed pause.
-		if (applied || clearErr != nil) && s.DeleteCooldown != nil {
-			if err := s.DeleteCooldown(ctx, provider.ID); err != nil {
-				s.Warn("token_refresh.clear_temp_unsched_cache_failed", "provider_id", provider.ID, "error", err)
-			}
 		}
 	}
 	// A comparison conflict means this exchanged record is stale for publication.
@@ -251,6 +247,9 @@ func (s *RefreshPostActions) ClearRefreshRequest(ctx context.Context, provider *
 	// storage.
 	if provider.Extra != nil {
 		maps.Copy(provider.Extra, updates)
+	}
+	if provider.Version > 0 {
+		provider.Version++
 	}
 	s.Info("token_refresh.cleared_antigravity_force_refresh",
 		"provider_id", provider.ID,

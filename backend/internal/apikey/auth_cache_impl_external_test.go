@@ -174,13 +174,14 @@ func TestAPIKeyAuthSnapshotGroupFastPolicyByKeyType(t *testing.T) {
 				key.IsComposite = true
 				key.CompositeGroups = []apikey.APIKeyCompositeGroup{{GroupID: group.ID, Group: group}}
 			}
-			svc := newAPIKeyTestService(apiKeyTestDependencies{})
 			calls := 0
-			svc.SetGroupFastPolicy(func(raw string, force bool) string {
-				calls++
-				require.Equal(t, "force_off", raw)
-				require.True(t, force)
-				return "force_ultrafast"
+			svc := apikey.NewAPIKeyService(nil, nil, nil, nil, nil, nil, &apikey.Options{
+				GroupFastPolicy: func(raw string, force bool) string {
+					calls++
+					require.Equal(t, "force_off", raw)
+					require.True(t, force)
+					return "force_ultrafast"
+				},
 			})
 
 			snapshot := svc.KeySnapshotFromAPIKey(context.Background(), key)
@@ -248,7 +249,6 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 		FallbackGroupID:            &fallbackID,
 		UnavailableFallbackGroupID: &fallbackID,
 		ModelRouting:               map[string][]int64{"model": {1}},
-		SupportedModelScopes:       []string{"openai"},
 		AllowedProtocols:           []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{
 			protocol.ProtocolOpenAIResponses: {protocol.ProtocolOpenAIChatCompletions},
@@ -283,7 +283,6 @@ func TestAPIKeyAuthSnapshotGroupCopiesMutableFields(t *testing.T) {
 		*mutable.FallbackGroupID = 10
 		*mutable.UnavailableFallbackGroupID = 10
 		mutable.ModelRouting["model"][0] = 10
-		mutable.SupportedModelScopes[0] = "changed"
 		mutable.AllowedProtocols[0] = protocol.ProtocolAnthropicMessages
 		mutable.ProtocolFallbacks[protocol.ProtocolOpenAIResponses][0] = protocol.ProtocolAnthropicMessages
 		mutable.ModelsListConfig.Models[0] = "changed"

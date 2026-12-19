@@ -22,7 +22,6 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
-	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
 )
 
 // openai_ws_forwarder.go resolves WebSocket turn models, transport budgets,
@@ -39,16 +38,11 @@ import (
 // the response ID's first group so follow-up HTTP or WebSocket requests can
 // verify same-user ownership and group isolation.
 
-// Handshake state and diagnostic limits identify retained turn metadata and bound
-// payload summaries; idle and store mode values name session transport policies.
+// Handshake state identifies retained turn metadata; idle timeout configures
+// relay lifecycle fallback.
 const (
 	openAIWSTurnStateHeader               = "x-codex-turn-state" // opaque continuation state header
-	openAIWSPayloadKeySizeTopN            = 6                    // largest payload fields reported
 	openAIWSPassthroughIdleTimeoutDefault = time.Hour            // fallback relay idle duration
-
-	openAIWSStoreDisabledConnModeStrict   = "strict"   // require saved connection affinity
-	openAIWSStoreDisabledConnModeAdaptive = "adaptive" // adapt after selected transport failures
-	openAIWSStoreDisabledConnModeOff      = "off"      // disable forced connection replacement
 )
 
 // openAIWSIngressPreflightPingIdle delays pooled health probes after a clean turn
@@ -103,17 +97,6 @@ func resolveOpenAIWSTurnModels(provider *gatewayprovider.ExecutionProvider, hook
 		upstreamModel = routingModel
 	}
 	return routingModel, upstreamModel, nil
-}
-
-// SnapshotOpenAIWSPoolMetrics returns current counters from the shared
-// connection pool. An unavailable pool returns a zero snapshot; this accessor
-// asks Connections for the pool and may trigger its lazy creation.
-func (s *OpenAIWebSocketExecutor) SnapshotOpenAIWSPoolMetrics() openaiws.WSPoolMetricsSnapshot {
-	pool := s.Connections.Pool()
-	if pool == nil {
-		return openaiws.WSPoolMetricsSnapshot{}
-	}
-	return pool.SnapshotMetrics()
 }
 
 // OpenAIHTTPResponseStickyTTL returns response-ID affinity lifetime for the

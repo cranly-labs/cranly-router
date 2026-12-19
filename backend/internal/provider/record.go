@@ -132,6 +132,7 @@ type Record struct {
 	Groups         []*accessview.GroupConfig // hydrated provider routing groups
 	ProviderGroups []GroupMembership         // hydrated provider-group association records
 	ID             int64                     // persisted provider record identity
+	Version        int64                     // monotonically incremented optimistic-concurrency version (0 when unset)
 	Name           string                    // administrator provider display name
 	// Notes contains optional administrator text. Configuration writes use nil
 	// to clear the note, and NormalizeProviderNotes removes blank submitted text.
@@ -782,13 +783,6 @@ func (r *Record) GetProviderMode() string {
 // mode reads retain historical compatibility independently of save validation.
 func (r *Record) IsCodingPlan() bool {
 	return r.GetProviderMode() == ProviderModeCoding
-}
-
-// GetCodingPlanProvider returns the supplier identity declared for coding quota
-// windows. Nil records and modes without coding usage return empty, including
-// historical modes that remain readable but cannot be saved.
-func (r *Record) GetCodingPlanProvider() string {
-	return r.textMode().codingProvider
 }
 
 // GetOpenAIAccessToken reads access_token for the OpenAI platform and returns

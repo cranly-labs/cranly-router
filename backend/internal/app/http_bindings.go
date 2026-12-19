@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	redisinfra "github.com/TokenFlux/TokenRouter/internal/infra/redis"
 	mcphttp "github.com/TokenFlux/TokenRouter/internal/mcp/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/notification"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/requestlog"
@@ -63,7 +66,7 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 		}
 	}
 	refreshLanguage()
-	store.Subscribe(refreshLanguage)
+	unsubscribeLanguage := store.Subscribe(refreshLanguage)
 	var origins atomic.Pointer[[]string]
 	empty := []string{}
 	origins.Store(&empty)
@@ -98,6 +101,7 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 		if err != nil {
 			return nil, err
 		}
+		frontend.SetOverrideDir(filepath.Join(config.ResolveDataDir(cfg.Storage.Dir), "public"))
 		rt.Frontend = frontend.Middleware()
 		// One settings notification invalidates rendered public data before loading
 		// frame origins, so later HTML generation and CSP reads can consume the refreshed inputs.
@@ -108,10 +112,44 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 		return nil
 	}})
 
-	// Retain this unsubscribe callback until its late cleanup hook; settings
+	// Retain both unsubscribe callbacks until the late cleanup hook; settings
 	// notifications remain available while earlier producer and request phases are still draining.
 	unsubscribe := store.Subscribe(notify)
-	manager.Register(lifecycle.Hook{Name: "SettingsHTTPNotification", StopOrder: shutdownStageSettings, Stop: func(context.Context) error { unsubscribe(); return nil }})
+	manager.Register(lifecycle.Hook{Name: "SettingsHTTPNotification", StopOrder: shutdownStageSettings, Stop: func(context.Context) error {
+		unsubscribeLanguage()
+		unsubscribe()
+		return nil
+	}})
+
+	// Periodically purge expired notification_email_delivery:* tracking rows from
+	// the settings table so the table does not grow without bound.
+	cleanupCtx, cancelCleanup := context.WithCancel(context.Background())
+	cleanupDone := make(chan struct{})
+	var cleanupStarted atomic.Bool
+	manager.Register(lifecycle.Hook{
+		Name: "NotificationDeliveryCleanup", StartOrder: 980, StopOrder: shutdownStageProducers,
+		Start: func(context.Context) error {
+			cleanupStarted.Store(true)
+			go func() {
+				defer close(cleanupDone)
+				notification.RunDeliveryCleanupLoop(cleanupCtx, store, notification.DefaultDeliveryCleanupInterval, notification.DefaultDeliveryRetention, notification.DefaultDeliveryCleanupBatchSize)
+			}()
+			return nil
+		},
+		Stop: func(ctx context.Context) error {
+			cancelCleanup()
+			if !cleanupStarted.Load() {
+				return nil
+			}
+			select {
+			case <-cleanupDone:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+
 	counter := redisinfra.NewFixedWindowLimiter(redisClient, "rate_limit:")
 	authLimiter := middleware.NewRateLimiter(counter)
 	var panelCounter *middleware.RateLimiter
@@ -119,14 +157,39 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 		panelCounter = middleware.NewRateLimiter(counter)
 	}
 	panelLimiter := middleware.NewPanelRateLimiter(panelCounter, panelSettings)
-	rt.Register = []func(*gin.Engine){func(r *gin.Engine) {
-		mount(r, httpRouteSecurity{JWT: gin.HandlerFunc(jwtAuth), Admin: gin.HandlerFunc(adminAuth), Audit: gin.HandlerFunc(auditLog), StepUp: gin.HandlerFunc(stepUpAuth), BackendAuth: identityhttp.BackendModeAuthGuard(backendMode), BackendUser: identityhttp.BackendModeUserGuard(backendMode), Panel: panelLimiter, AuthLimiter: authLimiter}, protocolCatalog, func(v1 *gin.RouterGroup) {
-			pages.Register(v1, gin.HandlerFunc(jwtAuth), gin.HandlerFunc(adminAuth))
-			registerRequestLogRoutes(v1, requests, gin.HandlerFunc(adminAuth), gin.HandlerFunc(auditLog), panelLimiter.Heavy())
+	security := httpRouteSecurity{
+		JWT:         gin.HandlerFunc(jwtAuth),
+		Admin:       gin.HandlerFunc(adminAuth),
+		Audit:       gin.HandlerFunc(auditLog),
+		StepUp:      gin.HandlerFunc(stepUpAuth),
+		BackendAuth: identityhttp.BackendModeAuthGuard(backendMode),
+		BackendUser: identityhttp.BackendModeUserGuard(backendMode),
+		Panel:       panelLimiter,
+		AuthLimiter: authLimiter,
+	}
+	pageGuards := sitehttp.PageRouteMiddleware{
+		JWT:           security.JWT,
+		BackendUser:   security.BackendUser,
+		Admin:         security.Admin,
+		PanelGlobal:   panelLimiter.Global(),
+		PanelPublicIP: panelLimiter.PublicIP(),
+		Audit:         security.Audit,
+	}
+	mcpExtra := []gin.HandlerFunc{panelLimiter.Global(), middleware.ProviderTerminology()}
+	mountAll := func(r *gin.Engine) {
+		mount(r, security, protocolCatalog, func(v1 *gin.RouterGroup) {
+			pages.Register(v1, pageGuards)
+			registerRequestLogRoutes(v1, requests, security.Admin, security.Audit, panelLimiter.Heavy())
 		})
-		if err := mcpHandler.Mount(r, gin.HandlerFunc(adminAuth), gin.HandlerFunc(auditLog)); err != nil {
-			panic(err)
+	}
+	rt.Register = []func(*gin.Engine) error{func(r *gin.Engine) error {
+		mountAll(r)
+		if mcpHandler != nil {
+			if err := mcpHandler.Mount(r, security.Admin, security.Audit, mcpExtra...); err != nil {
+				return fmt.Errorf("mount MCP routes: %w", err)
+			}
 		}
+		return nil
 	}}
 
 	return rt, nil

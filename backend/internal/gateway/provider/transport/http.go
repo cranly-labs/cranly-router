@@ -58,18 +58,6 @@ const (
 	defaultOpenAIHTTP2FallbackErrorThreshold = 2
 	defaultOpenAIHTTP2FallbackWindow         = 60 * time.Second
 	defaultOpenAIHTTP2FallbackTTL            = 10 * time.Minute
-
-	// Grok endpoint hosts identify the CLI request and official API replay target
-	// asserted by the transport compatibility tests.
-	grokCLIProxyHost    = "cli-chat-proxy.grok.com"
-	grokOfficialAPIHost = "api.x.ai"
-
-	// Protocol mode labels separate pool cache variants so later HTTP/1 recovery
-	// does not reuse the transport selected for an HTTP/2 request.
-	upstreamProtocolModeDefault          = "default"
-	upstreamProtocolModeOpenAIH1         = "openai_h1"
-	upstreamProtocolModeOpenAIH2         = "openai_h2"
-	upstreamProtocolModeOpenAIH1Fallback = "openai_h1_fallback"
 )
 
 // openAIHTTP2Settings is the normalized policy sent to egress transport planning.
@@ -303,7 +291,7 @@ func (s *Client) resolveOpenAIHTTP2Settings() openAIHTTP2Settings {
 func resolveTLSFingerprintTransportProfile(profile *tlsfingerprint.Profile, protocolMode string) *tlsfingerprint.Profile {
 	// Remove h2 advertisement outside the selected OpenAI HTTP/2 mode so TLS
 	// negotiation agrees with the technical transport chosen by pool planning.
-	if protocolMode != upstreamProtocolModeOpenAIH2 {
+	if protocolMode != egress.TransportOpenAIH2 {
 		return tlsfingerprint.HTTP1OnlyProfile(profile)
 	}
 	return profile
@@ -494,8 +482,8 @@ func (s *Client) transportOptions(req *http.Request, proxyURL string, providerID
 		TLSProfile: tlsProfile,
 		Protocol: httpclient.TransportProtocol{
 			CacheVariant: policy.TransportMode,
-			HTTP2:        policy.TransportMode == upstreamProtocolModeOpenAIH2,
-			DisableHTTP2: policy.TransportMode == upstreamProtocolModeOpenAIH1 || policy.TransportMode == upstreamProtocolModeOpenAIH1Fallback,
+			HTTP2:        policy.TransportMode == egress.TransportOpenAIH2,
+			DisableHTTP2: policy.TransportMode == egress.TransportOpenAIH1 || policy.TransportMode == egress.TransportOpenAIH1Fallback,
 		},
 	}
 	if policy.ValidateResolvedIP {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // exchange.go coordinates one client-to-upstream protocol conversion attempt,
@@ -175,11 +176,6 @@ func (e *ReencodeEditor) SetMessageParts(msgIndex int, parts []ir.Part, sources 
 	msg.Parts = parts
 }
 
-// NeedsConversion reports whether route requires cross-protocol IR conversion.
-func NeedsConversion(route Route) bool {
-	return route.Client != route.Upstream
-}
-
 // NewExchange decodes and validates clientBody for one upstream conversion
 // attempt configured by opts. Cursor requests arriving on Chat Completions
 // without "messages" but with top-level "input" decode through OpenAI Responses
@@ -305,31 +301,17 @@ func (x *Exchange) UpstreamRequest() ([]byte, error) {
 	return bytes.Clone(x.upstreamBytes), nil
 }
 
-// ReencodeUpstream prepares a fresh clone of x's decoded client request through
-// carrier unpacking, marker stripping, tool lowering, token selection, and
-// dialect adjustments, then invokes mutate before encoding deterministic
-// upstream wire JSON bytes. Returning changed == false from mutate short-circuits
-// without running target request encoding and returns (nil, false, nil).
+// ReencodeUpstreamLosses prepares a fresh clone of x's decoded client request
+// through carrier unpacking, marker stripping, tool lowering, token selection,
+// and dialect adjustments, invokes mutate before encoding deterministic
+// upstream wire JSON bytes, and returns the remapped original-coordinate
+// request ir.Loss slice combining pre-mutation pipeline losses, recovery losses
+// recorded on edit, and post-mutation encoder losses. Returning changed == false
+// from mutate short-circuits without running target request encoding.
 //
 // x's cached UpstreamRequest bytes, lowered ToolMap, and recorded Losses remain
 // untouched so response, stream, and buffer converters on x continue restoring
 // client tool identities and sealing continuity carriers after a retry succeeds.
-// Nil receivers, nil mutate callbacks, or pipeline and encoder failures return
-// an error alongside changed == false.
-func (x *Exchange) ReencodeUpstream(mutate func(req *ir.Request, dialect *Dialect) (bool, error)) ([]byte, bool, error) {
-	if mutate == nil {
-		return nil, false, errors.New("convert: nil ReencodeUpstream mutate callback")
-	}
-	encoded, _, changed, err := x.ReencodeUpstreamLosses(func(req *ir.Request, dialect *Dialect, _ *ReencodeEditor) (bool, error) {
-		return mutate(req, dialect)
-	})
-	return encoded, changed, err
-}
-
-// ReencodeUpstreamLosses runs the detached request transformation and mutation
-// pipeline identically to ReencodeUpstream and also returns the remapped
-// original-coordinate request ir.Loss slice combining pre-mutation pipeline
-// losses, recovery losses recorded on edit, and post-mutation encoder losses.
 // Callers mutating message part slices should update them through
 // edit.SetMessageParts after calling edit.RecordPartLoss so post-mutation
 // encoder losses remap to their original client part indices.
@@ -515,15 +497,6 @@ func (x *Exchange) LossCounts() map[string]int {
 	return counts
 }
 
-// ToolMap returns an independent deep copy of the lowered ToolMap constructed
-// during request preparation on x, or nil when no client tool lowering occurred.
-// Invoking ToolMap triggers lazy request preparation before cloning state so
-// WebSocket sessions can persist the returned value safely across turns.
-func (x *Exchange) ToolMap() *ToolMap {
-	x.ensureUpstreamPrepared()
-	return x.toolMap.Clone()
-}
-
 // Info returns pre-stripping Model, Stream, IncludeUsage, and Effort metadata
 // captured immediately after decoding the client request.
 func (x *Exchange) Info() RequestInfo {
@@ -693,7 +666,7 @@ func isResponsesShapedChatBody(body []byte) bool {
 // JSON objects fall back to returning clientBody untouched so DecodeRequest
 // surfaces its standard syntax or duplicate-key error.
 func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatControls, error) {
-	members, err := parseOrderedObject(clientBody)
+	members, err := wirejson.ParseOrderedObject(clientBody)
 	if err != nil {
 		return clientBody, cursorChatControls{}, nil
 	}
@@ -701,27 +674,27 @@ func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatCon
 	var out cursorChatControls
 	changed := false
 
-	if rawSO, ok := findRawMember(members, "stream_options"); ok {
+	if rawSO, ok := members.Find("stream_options"); ok {
 		trimmedSO := bytes.TrimSpace(rawSO)
 		switch {
 		case bytes.Equal(trimmedSO, []byte("null")):
-			members = deleteRawMember(members, "stream_options")
+			members = members.Delete("stream_options")
 			changed = true
 		case len(trimmedSO) > 0 && trimmedSO[0] == '{':
-			if soMembers, soErr := parseOrderedObject(trimmedSO); soErr == nil {
+			if soMembers, soErr := wirejson.ParseOrderedObject(trimmedSO); soErr == nil {
 				if inc := readMemberBoolPtr(soMembers, "include_usage"); inc != nil {
 					out.includeUsage = inc
 				}
-				if _, hasInc := findRawMember(soMembers, "include_usage"); hasInc {
-					soMembers = deleteRawMember(soMembers, "include_usage")
+				if _, hasInc := soMembers.Find("include_usage"); hasInc {
+					soMembers = soMembers.Delete("include_usage")
 					if len(soMembers) == 0 {
-						members = deleteRawMember(members, "stream_options")
+						members = members.Delete("stream_options")
 					} else {
-						rebuiltSO, encErr := encodeOrderedObject(soMembers)
+						rebuiltSO, encErr := soMembers.Encode()
 						if encErr != nil {
 							return nil, cursorChatControls{}, encErr
 						}
-						members = setRawMember(members, "stream_options", rebuiltSO)
+						members = members.Set("stream_options", rebuiltSO)
 					}
 					changed = true
 				}
@@ -729,11 +702,11 @@ func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatCon
 		}
 	}
 
-	if rawEff, ok := findRawMember(members, "reasoning_effort"); ok {
+	if rawEff, ok := members.Find("reasoning_effort"); ok {
 		trimmedEff := bytes.TrimSpace(rawEff)
 		switch {
 		case bytes.Equal(trimmedEff, []byte("null")):
-			members = deleteRawMember(members, "reasoning_effort")
+			members = members.Delete("reasoning_effort")
 			changed = true
 		case len(trimmedEff) > 0 && trimmedEff[0] == '"':
 			var effStr string
@@ -745,25 +718,25 @@ func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatCon
 				effStr = norm
 			}
 			out.reasoningEffort = effStr
-			members = deleteRawMember(members, "reasoning_effort")
+			members = members.Delete("reasoning_effort")
 			changed = true
 		}
 	}
 
-	if rawStop, ok := findRawMember(members, "stop"); ok {
+	if rawStop, ok := members.Find("stop"); ok {
 		stops, stopErr := parseCursorChatStop(rawStop)
 		if stopErr != nil {
 			return nil, cursorChatControls{}, stopErr
 		}
 		out.stop = stops
-		members = deleteRawMember(members, "stop")
+		members = members.Delete("stop")
 		changed = true
 	}
 
 	if !changed {
 		return clientBody, out, nil
 	}
-	rebuilt, err := encodeOrderedObject(members)
+	rebuilt, err := members.Encode()
 	if err != nil {
 		return nil, cursorChatControls{}, err
 	}

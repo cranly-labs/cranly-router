@@ -572,13 +572,19 @@ type opsErrorLogJob struct {
 	entry *ops.OpsInsertErrorLogInput
 }
 
+// opsErrorLogQueueHealth records serial submission counters for
+// captureOpsErrorQueue fixtures.
+type opsErrorLogQueueHealth struct {
+	Length, Enqueued, Dropped, Sanitized int64
+}
+
 // captureOpsErrorQueue prepares synchronous fixture inputs and counts
 // nonblocking channel submissions.
 type captureOpsErrorQueue struct {
 	// health changes during synchronous Enqueue and remains a plain value.
 	// Tests serialize those submissions with Health reads and inspect
 	// returned copies.
-	health ops.ErrorLogQueueHealth // serial submission health counters
+	health opsErrorLogQueueHealth // serial submission health counters
 }
 
 // searchHTTPStub records standalone-search phases and enforces completion
@@ -1390,8 +1396,8 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 
 // newUpstreamHealthForTest delegates fixture store, cache and settings to the
 // shared health constructor.
-func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *wsFixtureOptions, cache providercore.TempUnschedCache, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: options, Readers: readers})
+func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *wsFixtureOptions, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }
 
 // setWSFixtureHealth replaces output, OpenAI and Grok health observer
@@ -2455,13 +2461,13 @@ func newHTTPReadersFixture(repo settings.Repository, _ *responsesFixtureOptions)
 // observer constructor. Optional fixture configuration replaces unauthorized,
 // overload and Kimi, Zhipu, and DeepSeek cooldown values in the supplied health
 // options; other option values stay supplied for that observer.
-func newHTTPHealthFixture(store gatewayprovider.ExecutionProviderStore, options *responsesFixtureOptions, cache providercore.TempUnschedCache, health providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+func newHTTPHealthFixture(store gatewayprovider.ExecutionProviderStore, options *responsesFixtureOptions, _ any, health providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
 	if options != nil {
 		health.UnauthorizedCooldownMinutes = options.Health.UnauthorizedCooldownMinutes
 		health.OverloadMinutes = options.Health.OverloadMinutes
 		health.UsageMonitorIntervalMinutes = options.Health.UsageMonitorIntervalMinutes
 	}
-	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Cache: cache, Options: health, Readers: readers})
+	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: health, Readers: readers})
 }
 
 // httpFixtureRuntimeBlocked delegates runtime blocking checks with the
@@ -2856,7 +2862,7 @@ func (q *captureOpsErrorQueue) Shutdown(context.Context) error { return nil }
 // Health returns current fixture health counters by value. Callers serialize
 // this read with Enqueue because its plain fields change during submission;
 // the returned copy can be inspected independently afterward.
-func (q *captureOpsErrorQueue) Health() ops.ErrorLogQueueHealth { return q.health }
+func (q *captureOpsErrorQueue) Health() opsErrorLogQueueHealth { return q.health }
 
 // opsAccessFixture supplies read-only Key and ingress-marker callbacks for Ops
 // tests. Effective loaded Key evidence wins before the fallback fixture Key;

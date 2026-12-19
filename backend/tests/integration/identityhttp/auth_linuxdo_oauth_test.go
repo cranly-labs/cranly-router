@@ -167,9 +167,12 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/linuxdo/callback#")
-	require.Contains(t, location, "access_token=")
-	requireCookieCleared(t, recorder, identityhttp.OauthPendingSessionCookieName)
+	require.Equal(t, "/auth/linuxdo/callback", location)
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
+	sessionCookie := findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName)
+	require.NotNil(t, sessionCookie)
+	require.NotEmpty(t, sessionCookie.Value)
 
 	identity, err := client.AuthIdentity.Query().
 		Where(
@@ -526,7 +529,7 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *test
 	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "/dashboard", completion["redirect"])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, completion["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, strings.TrimSpace(existingUser.Email), completion["email"])
 	require.Equal(t, strings.TrimSpace(existingUser.Email), completion["existing_account_email"])
 	require.Equal(t, true, completion["existing_account_bindable"])
@@ -603,7 +606,7 @@ func TestLinuxDoOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite
 
 	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, completion["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "/dashboard", completion["redirect"])
 	require.Equal(t, "third_party_signup", completion["choice_reason"])
 }
@@ -774,13 +777,13 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/linuxdo/callback#")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "refresh_token=")
-	fragmentValues := parseOAuthRedirectFragment(t, location)
-	require.Equal(t, "/dashboard", fragmentValues.Get("redirect"))
-	requireCookieCleared(t, recorder, identityhttp.OauthPendingSessionCookieName)
-	requireCookieCleared(t, recorder, identityhttp.OauthPendingBrowserCookieName)
+	require.Equal(t, "/auth/linuxdo/callback", location)
+	require.NotContains(t, location, "#")
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
+	sessionCookie := findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName)
+	require.NotNil(t, sessionCookie)
+	require.NotEmpty(t, sessionCookie.Value)
 
 	ctx := context.Background()
 	userEntity, err := client.User.Query().
@@ -801,9 +804,12 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 	require.Equal(t, userEntity.ID, identity.UserID)
 	require.Equal(t, "https://cdn.example/direct.png", identity.Metadata["suggested_avatar_url"])
 
-	sessionCount, err := client.PendingAuthSession.Query().Count(ctx)
+	pendingSession, err := client.PendingAuthSession.Query().Only(ctx)
 	require.NoError(t, err)
-	require.Zero(t, sessionCount)
+	require.Equal(t, identityhttp.OauthIntentLogin, pendingSession.Intent)
+	require.NotNil(t, pendingSession.TargetUserID)
+	require.Equal(t, userEntity.ID, *pendingSession.TargetUserID)
+	require.Equal(t, "/dashboard", pendingSession.RedirectTo)
 }
 
 // TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser sends a
@@ -1054,7 +1060,7 @@ func TestCompleteLinuxDoOAuthRegistrationReturnsPendingSessionWhenChoiceStillReq
 		}).
 		SetLocalFlowState(map[string]any{
 			identityhttp.OauthCompletionResponseKey: map[string]any{
-				"step":                  identityhttp.OauthPendingChoiceStep,
+				"step":                  identitycore.OAuthPendingChoiceStep,
 				"redirect":              "/dashboard",
 				"email":                 "fresh@example.com",
 				"resolved_email":        "fresh@example.com",
@@ -1080,7 +1086,7 @@ func TestCompleteLinuxDoOAuthRegistrationReturnsPendingSessionWhenChoiceStillReq
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
 	require.Equal(t, "pending_session", responseData["auth_result"])
-	require.Equal(t, identityhttp.OauthPendingChoiceStep, responseData["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, responseData["step"])
 	require.Equal(t, true, responseData["force_email_on_signup"])
 	require.Empty(t, responseData["access_token"])
 
