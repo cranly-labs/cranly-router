@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -16,10 +17,8 @@ import (
 // A redemption ties entitlement issuance to a credential's individual usage
 // record and lifetime count. Advisory cache limits and code exclusion run
 // before the transaction, while the transaction locks the code, checks
-// expiry/history/capacity and required payment eligibility, then writes the
-// selected grant and usage snapshot. This grant path does not independently
-// reject a disabled status, so its checks should not be confused with the
-// separate CanUse predicate.
+// effective status, prior user usage, remaining capacity and required payment
+// eligibility, then writes the selected grant and usage snapshot.
 //
 // Successful completion precedes authentication/balance invalidation and
 // best-effort affiliate accrual. Payment workflows can mark rebate ownership
@@ -52,6 +51,7 @@ var (
 	ErrRedeemPaymentRequired               = apperror.Forbidden("REDEEM_PAYMENT_REQUIRED", "a successful payment is required to redeem this code")
 	ErrRedeemPaymentRequirementUnsupported = apperror.BadRequest("REDEEM_PAYMENT_REQUIREMENT_UNSUPPORTED", "invitation codes cannot require a payment")
 	ErrRedeemCodeExpired                   = apperror.BadRequest("REDEEM_CODE_EXPIRED", "redeem code has expired")
+	ErrRedeemCodeDisabled                  = apperror.BadRequest("REDEEM_CODE_DISABLED", "redeem code is disabled")
 	ErrRedeemCodeMaxUsed                   = apperror.Conflict("REDEEM_CODE_MAX_USED", "redeem code has reached maximum uses")
 	ErrRedeemCodeAlreadyUsed               = apperror.Conflict("REDEEM_CODE_ALREADY_USED", "you have already used this redeem code")
 	ErrRedeemRateLimited                   = apperror.TooManyRequests("REDEEM_RATE_LIMITED", "too many failed attempts, please try again later")
@@ -67,6 +67,20 @@ var (
 // ctxKeySkipRedeemAffiliate identifies payment workflow ownership of the
 // redemption rebate step.
 type ctxKeySkipRedeemAffiliate struct{}
+
+// IssueAndRedeemInput describes a single-use server-issued redeem code to be
+// created when absent and redeemed atomically within one transaction.
+type IssueAndRedeemInput struct {
+	UserID        int64
+	Code          string
+	Type          string
+	Value         float64
+	Notes         string
+	PlanID        *int64
+	ValidityDays  *int
+	ExpiresAt     *time.Time
+	SkipAffiliate bool
+}
 
 // RedeemTransactions combines transaction execution and entitlement writes
 // used by complete redemption.
@@ -388,9 +402,9 @@ func unsupportedRedeemTypeError(codeType string) error {
 // transactions.Within. Empty text returns not-found; a held cache key returns
 // locked, while cache failures permit database validation to continue.
 //
-// The transactional helper checks expiry, prior user usage, remaining
-// capacity, supported type and any required paid-order history before reaching
-// entitlement writes; it does not independently reject disabled status. After
+// The transactional helper checks effective status (rejecting disabled and
+// expired codes), prior user usage, remaining capacity, supported type and any
+// required paid-order history before reaching entitlement writes. After
 // successful transaction completion, cache effects and optional
 // positive-balance rebate run. A final response reread can fail after the
 // grant transaction succeeded, so an error at that phase does not establish
@@ -420,15 +434,22 @@ func (s *RedeemService) Redeem(ctx context.Context, userID int64, code string) (
 	err := s.transactions.Within(ctx, func(txCtx context.Context) error {
 		var e error
 		redeemCode, e = s.redeemInTx(ctx, txCtx, userID, code)
-		return e
+		if e != nil {
+			return e
+		}
+		updated, getErr := s.redeemRepo.GetByID(txCtx, redeemCode.ID)
+		if getErr != nil {
+			return fmt.Errorf("get updated redeem code: %w", getErr)
+		}
+		redeemCode = updated
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	// Transaction completion has succeeded, so request entitlement cache
-	// refreshes before optional rebate work and the response's independent
-	// persistence reread.
+	// refreshes before optional rebate work.
 	s.invalidateRedeemCaches(ctx, userID, redeemCode)
 
 	// Positive balance grants may accrue an affiliate rebate after completion; a
@@ -438,14 +459,133 @@ func (s *RedeemService) Redeem(ctx context.Context, userID int64, code string) (
 		s.tryAccrueAffiliateRebateForRedeem(ctx, userID, redeemCode.Value)
 	}
 
-	// Read the stored grant summary for the response after completion; a failure
-	// here returns an error while the earlier grant may remain committed.
-	redeemCode, err = s.redeemRepo.GetByID(ctx, redeemCode.ID)
-	if err != nil {
-		return nil, fmt.Errorf("get updated redeem code: %w", err)
+	return redeemCode, nil
+}
+
+// IssueAndRedeem atomically creates a single-use credential (when absent) and
+// redeems it for input.UserID inside one transaction, bypassing self-service
+// failure rate limits and advisory Redis locks. If a code already exists, its
+// Type, Value, PlanID, and MaxUses must match strictly; an already-consumed
+// matching code belonging to input.UserID returns idempotently without
+// re-granting.
+func (s *RedeemService) IssueAndRedeem(ctx context.Context, input IssueAndRedeemInput) (*RedeemCode, error) {
+	if input.UserID <= 0 {
+		return nil, apperror.BadRequest("REDEEM_USER_INVALID", "user_id must be positive")
+	}
+	code := strings.TrimSpace(input.Code)
+	if code == "" {
+		return nil, apperror.BadRequest("REDEEM_CODE_REQUIRED", "code is required")
+	}
+	codeType := input.Type
+	if codeType == "" {
+		codeType = RedeemTypeBalance
+	}
+	switch codeType {
+	case RedeemTypeBalance, RedeemTypeConcurrency:
+		if math.IsNaN(input.Value) || math.IsInf(input.Value, 0) || input.Value == 0 {
+			return nil, apperror.BadRequest("REDEEM_VALUE_INVALID", "value must be finite and non-zero")
+		}
+	case RedeemTypeSubscription:
+		if input.PlanID == nil || *input.PlanID <= 0 {
+			return nil, apperror.BadRequest("REDEEM_CODE_INVALID", "subscription plan_id is required")
+		}
+	default:
+		return nil, unsupportedRedeemTypeError(codeType)
+	}
+	if input.ValidityDays != nil && (codeType != RedeemTypeSubscription || *input.ValidityDays < 1 || *input.ValidityDays > MaxValidityDays) {
+		return nil, apperror.BadRequest("REDEEM_VALIDITY_INVALID", "subscription validity_days is outside the supported range")
 	}
 
-	return redeemCode, nil
+	var (
+		result          *RedeemCode
+		alreadyRedeemed bool
+		err             error
+	)
+	for attempt := range 2 {
+		alreadyRedeemed = false
+		result = nil
+		err = s.transactions.Within(ctx, func(txCtx context.Context) error {
+			existing, getErr := s.redeemRepo.GetByCodeForUpdate(txCtx, code)
+			if getErr != nil && !errors.Is(getErr, ErrRedeemCodeNotFound) {
+				return fmt.Errorf("get redeem code: %w", getErr)
+			}
+			var target *RedeemCode
+			if errors.Is(getErr, ErrRedeemCodeNotFound) {
+				rc := &RedeemCode{
+					Code:         code,
+					Type:         codeType,
+					Value:        input.Value,
+					Status:       StatusUnused,
+					MaxUses:      1,
+					Notes:        input.Notes,
+					PlanID:       input.PlanID,
+					ValidityDays: input.ValidityDays,
+					ExpiresAt:    input.ExpiresAt,
+				}
+				rc.Status = rc.PersistedStatus()
+				if createErr := s.redeemRepo.Create(txCtx, rc); createErr != nil {
+					if errors.Is(createErr, ErrRedeemCodeExists) {
+						return ErrRedeemCodeExists
+					}
+					return fmt.Errorf("create redeem code: %w", createErr)
+				}
+				target = rc
+			} else {
+				if existing == nil ||
+					existing.Type != codeType ||
+					math.Abs(existing.Value-input.Value) > 1e-9 ||
+					!equalRedeemInt64Ptr(existing.PlanID, input.PlanID) ||
+					existing.MaxUsesOrDefault() != 1 {
+					return apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code already exists with different terms")
+				}
+				if existing.UsedBy != nil && *existing.UsedBy == input.UserID && existing.HasBeenUsed() {
+					result = existing
+					alreadyRedeemed = true
+					return nil
+				}
+				if existing.UsedBy != nil && *existing.UsedBy != input.UserID {
+					return apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code already used by another user")
+				}
+				if valErr := s.validateRedeemCodeForUser(txCtx, existing, input.UserID); valErr != nil {
+					if errors.Is(valErr, ErrRedeemCodeAlreadyUsed) && existing.UsedBy != nil && *existing.UsedBy == input.UserID {
+						result = existing
+						alreadyRedeemed = true
+						return nil
+					}
+					if errors.Is(valErr, ErrRedeemCodeUsed) || errors.Is(valErr, ErrRedeemCodeMaxUsed) || errors.Is(valErr, ErrRedeemCodeAlreadyUsed) {
+						return apperror.Conflict("REDEEM_CODE_CONFLICT", "redeem code already used by another user")
+					}
+					return valErr
+				}
+				target = existing
+			}
+
+			redeemed, applyErr := s.applyRedeemInTx(txCtx, target, input.UserID)
+			if applyErr != nil {
+				return applyErr
+			}
+			if redeemed.ID > 0 {
+				if updated, reloadErr := s.redeemRepo.GetByID(txCtx, redeemed.ID); reloadErr == nil && updated != nil {
+					redeemed = updated
+				}
+			}
+			result = redeemed
+			return nil
+		})
+		if err == nil || !errors.Is(err, ErrRedeemCodeExists) || attempt == 1 {
+			break
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !alreadyRedeemed && result != nil {
+		s.invalidateRedeemCaches(ctx, input.UserID, result)
+		if !input.SkipAffiliate && result.Type == RedeemTypeBalance && result.Value > 0 {
+			s.tryAccrueAffiliateRebateForRedeem(ctx, input.UserID, result.Value)
+		}
+	}
+	return result, nil
 }
 
 // redeemInTx reads the locked code and applies its supported entitlement,
@@ -454,8 +594,8 @@ func (s *RedeemService) Redeem(ctx context.Context, userID int64, code string) (
 // and dependencies for the selected grant type.
 //
 // Payment-history checks use txCtx before issuance, while credential
-// validation covers nil, expiry, prior usage and capacity with no
-// disabled-state guard. Grant writing precedes usage insertion and the
+// validation checks nil, effective status (disabled and expired), prior usage
+// and remaining capacity. Grant writing precedes usage insertion and the
 // count/recipient/time update, so their selected transaction can complete or
 // roll back together. Cache invalidation and affiliate work remain with Redeem
 // after that completion.
@@ -474,6 +614,10 @@ func (s *RedeemService) redeemInTx(ctx, txCtx context.Context, userID int64, cod
 		return nil, err
 	}
 
+	return s.applyRedeemInTx(txCtx, redeemCode, userID)
+}
+
+func (s *RedeemService) applyRedeemInTx(txCtx context.Context, redeemCode *RedeemCode, userID int64) (*RedeemCode, error) {
 	// Select supported direct grant types before issuance; invitation credentials
 	// use the separate registration path, and subscription grants need a positive
 	// plan identifier.
@@ -503,8 +647,7 @@ func (s *RedeemService) redeemInTx(ctx, txCtx context.Context, userID int64, cod
 		}
 	}
 
-	_, err = s.userRepo.GetByID(ctx, userID)
-	if err != nil {
+	if _, err := s.userRepo.GetByID(txCtx, userID); err != nil {
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 
@@ -570,6 +713,16 @@ func (s *RedeemService) redeemInTx(ctx, txCtx context.Context, userID int64, cod
 	}
 
 	return redeemCode, nil
+}
+
+func equalRedeemInt64Ptr(a, b *int64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 // invalidateRedeemCaches applies the successful grant's optional
@@ -690,21 +843,24 @@ func (s *RedeemService) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// validateRedeemCodeForUser rejects absent records, explicit/natural expiry,
-// existing recipient usage and exhausted lifetime capacity in that order.
-// Usage-read failures return before the capacity check, and nil is rejected
-// before any status helper is called.
+// validateRedeemCodeForUser rejects absent records, disabled and expired
+// effective statuses, existing recipient usage and exhausted lifetime capacity
+// in that order. Usage-read failures return before the capacity check, and nil
+// is rejected before any status helper is called.
 //
-// The helper does not check disabled status or CanUse, so a disabled unexpired
-// record with capacity can pass these specific checks. Supported type and
-// payment requirements are checked separately in redeemInTx before it reaches
-// grant writes. Callers must not infer complete effective-status validation
-// from this result.
+// Status evaluation reads EffectiveStatus once and shares the same usable-label
+// predicate as CanUse so disabled, expired and exhausted codes cannot drift
+// across admission checks. Supported type and payment requirements are checked
+// separately in redeemInTx before it reaches grant writes.
 func (s *RedeemService) validateRedeemCodeForUser(ctx context.Context, redeemCode *RedeemCode, userID int64) error {
 	if redeemCode == nil {
 		return ErrRedeemCodeNotFound
 	}
-	if redeemCode.IsExpired() {
+	status := redeemCode.EffectiveStatus()
+	switch status {
+	case StatusDisabled:
+		return ErrRedeemCodeDisabled
+	case StatusExpired:
 		return ErrRedeemCodeExpired
 	}
 
@@ -715,7 +871,7 @@ func (s *RedeemService) validateRedeemCodeForUser(ctx context.Context, redeemCod
 	if existingUsage != nil {
 		return ErrRedeemCodeAlreadyUsed
 	}
-	if !redeemCode.HasRemainingUses() {
+	if !isUsableRedeemStatus(status) {
 		return ErrRedeemCodeMaxUsed
 	}
 	return nil

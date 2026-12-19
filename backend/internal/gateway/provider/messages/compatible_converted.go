@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -248,7 +249,7 @@ func (p *compatibleMessages) Open(_ context.Context, in conversation.MessagesCon
 		zap.String("upstream_model", in.UpstreamModel), zap.Bool("client_stream", clientStream))
 	p.key = strings.TrimSpace(p.ProtocolAPIKey())
 	if p.key == "" {
-		return fmt.Errorf("provider %d missing api_key", p.profile.ID)
+		return failover.ProviderPreparationFailure(p.profile.Platform)
 	}
 	url, err := p.TargetURL()
 	if err != nil {
@@ -265,6 +266,11 @@ func (p *compatibleMessages) Prepare(ctx context.Context, body []byte, model str
 		return nil, err
 	}
 	body = p.CachePolicy(ctx, body, model)
+	policy, err := gatewayprovider.ApplyAnthropicOutboundPolicy(ctx, nil, nil, model, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	body = policy.Body
 	upstreamCtx, release := p.StreamContext(ctx, true)
 	defer release()
 	req, wire, err := p.BuildConvertedNative(upstreamCtx, body, p.key, p.url)

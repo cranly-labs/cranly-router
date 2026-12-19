@@ -17,11 +17,6 @@ func defaultConfig() Config {
 	cfg.Gateway.OpenAI.ProxyStreamCircuit.Enabled = true
 	cfg.Provider.Antigravity.FallbackCooldownSeconds = 60
 	cfg.Provider.Antigravity.ForwardEndpoint = "auto"
-	cfg.Ops.WebSocket.TrustProxy = true
-	cfg.Ops.WebSocket.TrustedProxies = []string{"127.0.0.0/8", "::1/128"}
-	cfg.Ops.WebSocket.OriginPolicy = "permissive"
-	cfg.Ops.WebSocket.MaxConns = 100
-	cfg.Ops.WebSocket.MaxConnsPerIP = 20
 
 	cfg.Plugins = defaultPluginsConfig()
 	// Server
@@ -328,7 +323,6 @@ func defaultConfig() Config {
 	cfg.Usage.Retention.BillingDedupDays = 365
 	cfg.Usage.Aggregation.HourlyRetentionDays = 180
 	cfg.Usage.Aggregation.DailyRetentionDays = 730
-	cfg.Usage.Aggregation.RecomputeDays = 2
 
 	// Usage cleanup task
 	cfg.Usage.CleanupTasks.Enabled = true

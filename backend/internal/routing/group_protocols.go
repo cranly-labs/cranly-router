@@ -55,6 +55,14 @@ func (g *Group) AllowsClientProtocol(protocol protocol.ProtocolID) bool {
 	return slices.Contains(g.AllowedProtocols, protocol)
 }
 
+// AllowsImageGeneration reports whether the group's saved protocol selection
+// admits an image-capable client protocol.
+func (g *Group) AllowsImageGeneration() bool {
+	return g.AllowsClientProtocol(protocol.ProtocolImagesGenerations) ||
+		g.AllowsClientProtocol(protocol.ProtocolImagesEdits) ||
+		g.AllowsClientProtocol(protocol.ProtocolGeminiGenerateContent)
+}
+
 // NormalizeGroupProtocolPolicy validates admission input and updates the
 // group's protocol and legacy fields in place. Supply a non-nil working group
 // and discard it on error, since earlier normalization may already be applied.
@@ -88,11 +96,9 @@ func NormalizeGroupProtocolPolicy(group *Group, legacy *LegacyGroupProtocolPatch
 		return infraerrors.BadRequest("GROUP_RESPONSES_IMAGE_POLICY_INVALID", err.Error())
 	}
 	group.ResponsesImagePolicy = policy
-	// Rebuild execution-facing compatibility fields from the accepted selection so
-	// authentication snapshots and existing media consumers see the same client
-	// admission decisions.
-	group.AllowMessagesDispatch = slices.Contains(group.AllowedProtocols, protocol.ProtocolAnthropicMessages)
-	group.AllowImageGeneration = slices.Contains(group.AllowedProtocols, protocol.ProtocolImagesGenerations) || slices.Contains(group.AllowedProtocols, protocol.ProtocolImagesEdits) || slices.Contains(group.AllowedProtocols, protocol.ProtocolGeminiGenerateContent)
+	// Rebuild the remaining execution-facing media compatibility mirror from the
+	// accepted selection until Wave 2 migrates media callers to AllowedProtocols.
+	group.AllowImageGeneration = group.AllowsImageGeneration()
 	return nil
 }
 

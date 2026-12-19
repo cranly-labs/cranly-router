@@ -1,7 +1,6 @@
 package qoder
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -383,7 +382,6 @@ func NewClientForProfile(profile Profile) *Client {
 		Site:          normalized.Site,
 		MachineOS:     MachineOS(),
 		ClientIP:      MachineIP(),
-		HTTPClient:    &http.Client{},
 	}
 }
 
@@ -400,6 +398,12 @@ func (c *Client) StreamRequestContext(ctx context.Context, session *SessionConte
 // complete session, extra headers override generated headers, and successful
 // response bodies belong to the reader.
 func (c *Client) StreamRequestContextWithDoer(ctx context.Context, session *SessionContext, path string, bodyJSON []byte, extraHeaders map[string]string, doer RequestDoer) (*http.Response, error) {
+	if doer == nil {
+		if c == nil || c.HTTPClient == nil {
+			return nil, errors.New("qoder: request doer or http client is required")
+		}
+		doer = c.HTTPClient.Do
+	}
 	if path == "" {
 		path = GenerationPath
 	}
@@ -426,13 +430,6 @@ func (c *Client) StreamRequestContextWithDoer(ctx context.Context, session *Sess
 		req.Header.Set(k, v)
 	}
 
-	if doer == nil {
-		httpClient := c.HTTPClient
-		if httpClient == nil {
-			httpClient = http.DefaultClient
-		}
-		doer = httpClient.Do
-	}
 	resp, err := doer(req)
 	if err != nil {
 		return nil, fmt.Errorf("qoder: request failed: %w", err)
@@ -589,11 +586,10 @@ func (c *Client) jsonRequestContextWithDoer(
 		req.Header.Set(key, value)
 	}
 	if doer == nil {
-		httpClient := c.HTTPClient
-		if httpClient == nil {
-			httpClient = http.DefaultClient
+		if c == nil || c.HTTPClient == nil {
+			return errors.New("qoder: request doer or http client is required")
 		}
-		doer = httpClient.Do
+		doer = c.HTTPClient.Do
 	}
 	resp, err := doer(req)
 	if err != nil {
@@ -1637,47 +1633,4 @@ func parseWrappedAPIError(wrapper QoderSSEWrapper) error {
 	applyQoderErrorPayload(apiErr, []byte(wrapper.Body))
 	redactQoderAPIError(apiErr)
 	return apiErr
-}
-
-// StreamEvents starts a scanner goroutine and returns its buffered event
-// channel. The goroutine owns body and channel closure. Callers drain the
-// channel so sends can finish; closing the body can release a blocked read but
-// cannot release a blocked send.
-//
-// A parser failure emits a terminal error event, and a completion event ends
-// scanning. Scanner errors are omitted by this standalone helper. Executor
-// paths use StreamQoderEvents for cancellation-aware sends and scanner error
-// reporting, so early-stopping consumers choose their reader according to
-// those lifetime requirements.
-func StreamEvents(resp *http.Response) <-chan SSEEvent {
-	ch := make(chan SSEEvent, 16)
-	// The returned channel transfers events from a scanner that owns body cleanup.
-	// Drain it so a blocked send can reach its completion and close the response.
-	go func() {
-		defer close(ch)
-		defer func() { _ = resp.Body.Close() }()
-
-		scanner := bufio.NewScanner(resp.Body)
-		// Bound each line while permitting large wrapped tool arguments.
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			events, err := ParseSSELine(line)
-			if err != nil {
-				ch <- SSEEvent{
-					Type:   "error",
-					Text:   err.Error(),
-					IsDone: true,
-				}
-				return
-			}
-			for _, evt := range events {
-				ch <- evt
-				if evt.IsDone {
-					return
-				}
-			}
-		}
-	}()
-	return ch
 }

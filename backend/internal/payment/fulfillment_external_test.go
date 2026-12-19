@@ -35,8 +35,16 @@ type fulfillmentEntryStore struct {
 	// order and claim supply each test's observations and record calls in local
 	// counters or traces. Tests invoke the fixture synchronously and inspect
 	// those observations after the entry returns.
-	order func(context.Context, int64) (*payment.Order, error)            // configured order read callback
-	claim func(context.Context, int64, time.Time, time.Time) (int, error) // configured lease attempt callback
+	order      func(context.Context, int64) (*payment.Order, error)                        // configured order read callback
+	claim      func(context.Context, int64, time.Time, time.Time) (time.Time, bool, error) // configured lease attempt callback
+	transition func(context.Context, payment.OrderTransition) (int, error)                 // configured conditional update callback
+	hasAudit   func(context.Context, int64, string) (bool, error)                          // configured audit presence callback
+}
+
+// fulfillmentSubscriptionStub tracks subscription assignment invocations for tests.
+type fulfillmentSubscriptionStub struct {
+	payment.FulfillmentSubscriptions
+	assignCalls int // count of AssignOrExtendSubscription calls
 }
 
 // TestExecuteFulfillmentEntriesEligibility compares public balance and
@@ -89,10 +97,10 @@ func TestExecuteFulfillmentEntriesEligibility(t *testing.T) {
 							calls = append(calls, "read")
 							return order, nil
 						},
-						claim: func(_ context.Context, id int64, _, _ time.Time) (int, error) {
+						claim: func(_ context.Context, id int64, _, _ time.Time) (time.Time, bool, error) {
 							require.Equal(t, order.ID, id)
 							calls = append(calls, "claim")
-							return 0, leaseErr
+							return time.Time{}, false, leaseErr
 						},
 					}
 					svc := payment.NewFulfillment(store, nil, nil, nil, nil, payment.FulfillmentRuntime{})
@@ -204,10 +212,10 @@ func TestExecuteFulfillmentDispatchReads(t *testing.T) {
 						}
 						return &payment.Order{ID: id, OrderType: orderType, Status: status}, nil
 					},
-					claim: func(_ context.Context, id int64, _, _ time.Time) (int, error) {
+					claim: func(_ context.Context, id int64, _, _ time.Time) (time.Time, bool, error) {
 						require.Equal(t, int64(41), id)
 						calls = append(calls, "claim")
-						return 0, leaseErr
+						return time.Time{}, false, leaseErr
 					},
 				}
 				svc := payment.NewFulfillment(store, nil, nil, nil, nil, payment.FulfillmentRuntime{})
@@ -250,8 +258,87 @@ func (s *fulfillmentEntryStore) Order(ctx context.Context, id int64) (*payment.O
 }
 
 // ClaimFulfillment delegates the configured lease attempt with its timestamps.
-func (s *fulfillmentEntryStore) ClaimFulfillment(ctx context.Context, id int64, now, staleBefore time.Time) (int, error) {
+func (s *fulfillmentEntryStore) ClaimFulfillment(ctx context.Context, id int64, now, staleBefore time.Time) (time.Time, bool, error) {
 	return s.claim(ctx, id, now, staleBefore)
+}
+
+// TransitionOrder delegates the configured conditional status transition.
+func (s *fulfillmentEntryStore) TransitionOrder(ctx context.Context, c payment.OrderTransition) (int, error) {
+	return s.transition(ctx, c)
+}
+
+// HasAudit delegates the configured audit-presence lookup.
+func (s *fulfillmentEntryStore) HasAudit(ctx context.Context, id int64, action string) (bool, error) {
+	return s.hasAudit(ctx, id, action)
+}
+
+// AssignOrExtendSubscription counts calls and returns no error for error-gate tests.
+func (s *fulfillmentSubscriptionStub) AssignOrExtendSubscription(context.Context, *billing.AssignSubscriptionInput) (*billing.UserSubscription, bool, error) {
+	s.assignCalls++
+	return nil, false, nil
+}
+
+// TestFulfillmentHasAuditErrors verifies that DoSub aborts before assigning a
+// subscription when HasAudit fails, while MarkCompleted keeps the committed
+// completion, logs a warning, and skips duplicate audit and notification work.
+func TestFulfillmentHasAuditErrors(t *testing.T) {
+	t.Parallel()
+
+	auditErr := errors.New("audit lookup timeout")
+	for _, failingAction := range []string{"SUBSCRIPTION_ASSIGNED", "SUBSCRIPTION_SUCCESS"} {
+		t.Run("DoSub/"+failingAction, func(t *testing.T) {
+			t.Parallel()
+
+			planID := int64(9)
+			subs := &fulfillmentSubscriptionStub{}
+			store := &fulfillmentEntryStore{
+				hasAudit: func(_ context.Context, _ int64, action string) (bool, error) {
+					if action == failingAction {
+						return false, auditErr
+					}
+					return false, nil
+				},
+			}
+			svc := payment.NewFulfillment(store, nil, nil, nil, subs, payment.FulfillmentRuntime{})
+			err := svc.DoSub(t.Context(), &payment.Order{ID: 42, UserID: 7, PlanID: &planID}, &payment.FulfillmentLease{Version: time.Now()})
+			require.ErrorIs(t, err, auditErr)
+			require.Zero(t, subs.assignCalls)
+		})
+	}
+
+	t.Run("MarkCompleted", func(t *testing.T) {
+		t.Parallel()
+
+		var logged []string
+		auditWrites := 0
+		notified := 0
+		now := time.Now().UTC()
+		store := &fulfillmentEntryStore{
+			transition: func(context.Context, payment.OrderTransition) (int, error) {
+				return 1, nil
+			},
+			hasAudit: func(context.Context, int64, string) (bool, error) {
+				return false, auditErr
+			},
+		}
+		svc := payment.NewFulfillment(store, nil, nil, nil, nil, payment.FulfillmentRuntime{
+			Now: func() time.Time { return now },
+			Log: func(level, msg string, _ ...any) { logged = append(logged, level+":"+msg) },
+			Audit: func(context.Context, int64, string, string, map[string]any) {
+				auditWrites++
+			},
+			Background: func(_ string, fn func()) { fn() },
+			Notify: func(context.Context, payment.PaymentNotice) error {
+				notified++
+				return nil
+			},
+		})
+		err := svc.MarkCompleted(t.Context(), &payment.Order{ID: 42}, &payment.FulfillmentLease{Version: now}, "RECHARGE_SUCCESS")
+		require.NoError(t, err)
+		require.Zero(t, auditWrites)
+		require.Zero(t, notified)
+		require.Equal(t, []string{"warn:check payment completion audit failed"}, logged)
+	})
 }
 
 // TestParseLegacyPaymentOrderID supplies early numeric, current and malformed

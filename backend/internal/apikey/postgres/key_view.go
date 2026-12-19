@@ -18,10 +18,11 @@ import (
 // authentication snapshot conversion performs its own copying.
 
 // keyAuthGroupSelectFields lists the ordinary-group SQL columns projected by
-// GetByKeyForAuth before groupEntityToKeyView builds the hydrated authentication
-// group view. Columns with non-zero database defaults (such as
-// openai_persistent_enabled) must remain in this list so zero-value entity
-// defaults cannot invert persisted policy.
+// GetByKeyForAuth before authGroupEntityToKeyView builds the hydrated
+// authentication group view. It matches APIKeyAuthGroupSnapshot and the exact
+// entity fields read by authGroupEntityToKeyView. Columns with non-zero
+// database defaults (such as openai_persistent_enabled) must remain in this
+// list so zero-value entity defaults cannot invert persisted policy.
 var keyAuthGroupSelectFields = []string{
 	group.FieldID,
 	group.FieldName,
@@ -35,10 +36,9 @@ var keyAuthGroupSelectFields = []string{
 	group.FieldClaudeCodeOnly,
 	group.FieldClaudeCodeAllowedClients,
 	group.FieldFallbackGroupID,
+	group.FieldUnavailableFallbackGroupID,
 	group.FieldModelRoutingEnabled,
 	group.FieldModelRouting,
-	group.FieldMcpXMLInject,
-	group.FieldSupportedModelScopes,
 	group.FieldAllowedProtocols,
 	group.FieldProtocolFallbacks,
 	group.FieldResponsesImagePolicy,
@@ -52,7 +52,6 @@ var keyAuthGroupSelectFields = []string{
 	group.FieldAnthropicCacheBreakpointPolicy,
 	group.FieldAnthropicCacheBreakpointMode,
 	group.FieldAnthropicCacheTTLPolicy,
-	group.FieldDefaultMappedModel,
 	group.FieldModelsListConfig,
 	group.FieldRpmLimit,
 	group.FieldOpenaiPersistentEnabled,
@@ -118,11 +117,11 @@ func userEntityToKeyView(u *dbent.User) *keycore.User {
 	return out
 }
 
-// groupEntityToKeyView maps selected Ent group fields into a hydrated routing
-// view, retaining nil input. It decodes routing policy and copies advanced
-// scheduler overrides; other entity collections and scalar pointers can remain
-// shared, and unselected entity fields retain their zero values.
-func groupEntityToKeyView(g *dbent.Group) *routing.Group {
+// authGroupEntityToKeyView maps the authentication-projected Ent group fields
+// into a hydrated routing view, retaining nil input. Every entity field read
+// here must appear in keyAuthGroupSelectFields so GetByKeyForAuth never passes
+// an unselected column's zero value into authentication decisions.
+func authGroupEntityToKeyView(g *dbent.Group) *routing.Group {
 	if g == nil {
 		return nil
 	}
@@ -130,16 +129,12 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 	out := &routing.Group{
 		ID:                             g.ID,
 		Name:                           g.Name,
-		Localization:                   g.Localization,
-		Description:                    KeyDerefString(g.Description),
 		SchedulerType:                  keycore.GroupSchedulerType(g.SchedulerType),
 		AdvancedSchedulerOverrides:     accessview.CloneGroupAdvancedSchedulerOverrides(g.AdvancedSchedulerOverrides),
-		DisplayBrand:                   g.DisplayBrand,
 		RateMultiplier:                 g.RateMultiplier,
 		IsExclusive:                    g.IsExclusive,
 		Status:                         g.Status,
 		Hydrated:                       true,
-		DuplicateOperationID:           KeyDerefString(g.DuplicateOperationID),
 		SessionIsolationEnabled:        g.SessionIsolationEnabled,
 		AllowImageGeneration:           g.AllowImageGeneration,
 		RoutingPolicy:                  routingPolicy,
@@ -149,14 +144,10 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 		UnavailableFallbackGroupID:     g.UnavailableFallbackGroupID,
 		ModelRouting:                   g.ModelRouting,
 		ModelRoutingEnabled:            g.ModelRoutingEnabled,
-		MCPXMLInject:                   g.McpXMLInject,
-		SupportedModelScopes:           g.SupportedModelScopes,
-		SortOrder:                      g.SortOrder,
 		AllowedProtocols:               g.AllowedProtocols,
 		ProtocolFallbacks:              g.ProtocolFallbacks,
 		ResponsesImagePolicy:           g.ResponsesImagePolicy,
 		DefaultImageModel:              g.DefaultImageModel,
-		AllowMessagesDispatch:          g.AllowMessagesDispatch,
 		ForceOpenAIFast:                g.ForceOpenaiFast,
 		OpenAIFastPolicy:               g.OpenaiFastPolicy,
 		OpenAIFastAllowedTiers:         g.OpenaiFastAllowedTiers,
@@ -166,18 +157,37 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 		AnthropicCacheBreakpointPolicy: g.AnthropicCacheBreakpointPolicy,
 		AnthropicCacheBreakpointMode:   g.AnthropicCacheBreakpointMode,
 		AnthropicCacheTTLPolicy:        g.AnthropicCacheTTLPolicy,
-		RequireOAuthOnly:               g.RequireOauthOnly,
-		RequirePrivacySet:              g.RequirePrivacySet,
-		DefaultMappedModel:             g.DefaultMappedModel,
 		ModelsListConfig:               g.ModelsListConfig,
-		AvailabilityProbeConfig:        g.AvailabilityProbeConfig,
 		RPMLimit:                       g.RpmLimit,
 		MaxReasoningEffort:             g.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:    g.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:        g.ReasoningEffortMappings,
-		CreatedAt:                      g.CreatedAt,
-		UpdatedAt:                      g.UpdatedAt,
 	}
 	out.SetOpenAIPersistentEnabled(g.OpenaiPersistentEnabled)
+	return out
+}
+
+// groupEntityToKeyView maps a fully loaded Ent group into a hydrated routing
+// view, retaining nil input. It starts from authGroupEntityToKeyView and adds
+// display, audit, and scheduler-only columns used by full Key reads outside the
+// GetByKeyForAuth projection.
+func groupEntityToKeyView(g *dbent.Group) *routing.Group {
+	out := authGroupEntityToKeyView(g)
+	if out == nil {
+		return nil
+	}
+	out.Localization = g.Localization
+	out.Description = KeyDerefString(g.Description)
+	out.DisplayBrand = g.DisplayBrand
+	out.DuplicateOperationID = KeyDerefString(g.DuplicateOperationID)
+	out.SortOrder = g.SortOrder
+	out.MCPXMLInject = g.McpXMLInject
+	out.SupportedModelScopes = g.SupportedModelScopes
+	out.DefaultMappedModel = g.DefaultMappedModel
+	out.RequireOAuthOnly = g.RequireOauthOnly
+	out.RequirePrivacySet = g.RequirePrivacySet
+	out.AvailabilityProbeConfig = g.AvailabilityProbeConfig
+	out.CreatedAt = g.CreatedAt
+	out.UpdatedAt = g.UpdatedAt
 	return out
 }

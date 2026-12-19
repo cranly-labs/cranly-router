@@ -1848,7 +1848,7 @@ func (s *authGroupRepoStub) Delete(ctx context.Context, id int64) error {
 
 // DeleteCascade panics when the service repository fixture receives an
 // unsupported DeleteCascade call.
-func (s *authGroupRepoStub) DeleteCascade(ctx context.Context, id int64) ([]int64, error) {
+func (s *authGroupRepoStub) DeleteCascade(ctx context.Context, id int64) error {
 	panic("unexpected DeleteCascade call")
 }
 
@@ -1965,6 +1965,12 @@ func (s *authUserGroupRateRepoStub) SyncGroupRateMultipliers(ctx context.Context
 // unsupported SyncGroupRPMOverrides call.
 func (s *authUserGroupRateRepoStub) SyncGroupRPMOverrides(ctx context.Context, groupID int64, entries []billing.GroupRPMOverrideInput) error {
 	panic("unexpected SyncGroupRPMOverrides call")
+}
+
+// ClearGroupRateMultipliers panics when the service repository fixture receives
+// an unsupported ClearGroupRateMultipliers call.
+func (s *authUserGroupRateRepoStub) ClearGroupRateMultipliers(ctx context.Context, groupID int64) error {
+	panic("unexpected ClearGroupRateMultipliers call")
 }
 
 // ClearGroupRPMOverrides panics when the service repository fixture receives an

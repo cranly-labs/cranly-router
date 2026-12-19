@@ -364,9 +364,9 @@ func TestNewClient_无代理(t *testing.T) {
 	if client.httpClient.Timeout != clientTimeout {
 		t.Errorf("Timeout 不匹配: got %v, want %v", client.httpClient.Timeout, clientTimeout)
 	}
-	// A nil Transport uses http.DefaultTransport.
-	if client.httpClient.Transport != nil {
-		t.Error("无代理时 Transport 应为 nil")
+	// Direct clients come from the shared httpclient pool and carry a non-nil transport.
+	if client.httpClient.Transport == nil {
+		t.Error("expected non-nil pooled transport when proxy is empty")
 	}
 }
 
@@ -397,8 +397,15 @@ func TestNewClient_空格代理(t *testing.T) {
 	if client == nil {
 		t.Fatal("NewClient 返回 nil")
 	}
-	if client.httpClient.Transport != nil {
-		t.Error("空格代理 Transport 应为 nil")
+	if client.httpClient.Transport == nil {
+		t.Error("expected non-nil pooled transport for whitespace proxy")
+	}
+	direct, err := NewClient("")
+	if err != nil {
+		t.Fatalf("NewClient(\"\") error: %v", err)
+	}
+	if client.httpClient != direct.httpClient {
+		t.Error("expected whitespace proxy to share the same pooled http.Client as empty proxy")
 	}
 }
 
@@ -2205,5 +2212,48 @@ func TestClient_RetrieveUserQuotaSummary_DailyFirstAndPlaceholderProjectOmitted(
 	}
 	if resp.Groups[1].Buckets[1].RemainingFraction != nil {
 		t.Fatalf("expected omitted zero remainingFraction to decode as nil pointer")
+	}
+}
+
+// TestClient_AccountResponsesBoundedAndRedacted checks that oversized 200 OK
+// account bodies are rejected and non-200 error bodies are redacted and truncated.
+func TestClient_AccountResponsesBoundedAndRedacted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1internal:loadCodeAssist":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(strings.Repeat("x", (4<<20)+1)))
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant","client_secret":"ag-secret","refresh_token":"ag-rt","pad":"` + strings.Repeat("a", 4096) + `"}`))
+		}
+	}))
+	defer srv.Close()
+
+	withMockBaseURLs(t, []string{srv.URL})
+	client := mustNewClient(t, "")
+
+	if _, _, err := client.LoadCodeAssist(context.Background(), "tok"); err == nil || !strings.Contains(err.Error(), "upstream response body too large") {
+		t.Fatalf("LoadCodeAssist err = %v, want oversized body error", err)
+	}
+
+	oldSecret := defaultClientSecret
+	defaultClientSecret = "test-secret"
+	t.Cleanup(func() { defaultClientSecret = oldSecret })
+
+	tokenClient := newTestClientWithRedirect(map[string]string{
+		TokenURL: srv.URL + "/token",
+	})
+
+	_, err := tokenClient.RefreshToken(context.Background(), "rt")
+	if err == nil {
+		t.Fatal("expected RefreshToken error")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "ag-secret") || strings.Contains(msg, "ag-rt") {
+		t.Fatalf("RefreshToken error leaked secret: %s", msg)
+	}
+	if !strings.Contains(msg, "...(truncated)") {
+		t.Fatalf("RefreshToken error was not truncated: %s", msg)
 	}
 }

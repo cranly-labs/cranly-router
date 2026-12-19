@@ -190,11 +190,12 @@ func TestVerifyOrderByOutTradeNoBackfillsTradeNoFromPaidQuery(t *testing.T) {
 	redeemRepo := &paymentOrderLifecycleRedeemRepo{
 		codesByCode: map[string]*billing.RedeemCode{
 			order.RechargeCode: {
-				ID:     1,
-				Code:   order.RechargeCode,
-				Type:   billing.RedeemTypeBalance,
-				Value:  order.Amount,
-				Status: billing.StatusUnused,
+				ID:      1,
+				Code:    order.RechargeCode,
+				Type:    billing.RedeemTypeBalance,
+				Value:   order.Amount,
+				Status:  billing.StatusUnused,
+				MaxUses: 1,
 			},
 		},
 	}
@@ -287,11 +288,12 @@ func TestVerifyOrderByOutTradeNoRetriesZeroAmountPaidQueryOnce(t *testing.T) {
 	redeemRepo := &paymentOrderLifecycleRedeemRepo{
 		codesByCode: map[string]*billing.RedeemCode{
 			order.RechargeCode: {
-				ID:     1,
-				Code:   order.RechargeCode,
-				Type:   billing.RedeemTypeBalance,
-				Value:  order.Amount,
-				Status: billing.StatusUnused,
+				ID:      1,
+				Code:    order.RechargeCode,
+				Type:    billing.RedeemTypeBalance,
+				Value:   order.Amount,
+				Status:  billing.StatusUnused,
+				MaxUses: 1,
 			},
 		},
 	}
@@ -374,11 +376,12 @@ func TestVerifyOrderByOutTradeNoRejectsPaidQueryWithZeroAmount(t *testing.T) {
 	redeemRepo := &paymentOrderLifecycleRedeemRepo{
 		codesByCode: map[string]*billing.RedeemCode{
 			order.RechargeCode: {
-				ID:     1,
-				Code:   order.RechargeCode,
-				Type:   billing.RedeemTypeBalance,
-				Value:  order.Amount,
-				Status: billing.StatusUnused,
+				ID:      1,
+				Code:    order.RechargeCode,
+				Type:    billing.RedeemTypeBalance,
+				Value:   order.Amount,
+				Status:  billing.StatusUnused,
+				MaxUses: 1,
 			},
 		},
 	}
@@ -469,11 +472,12 @@ func TestVerifyOrderByOutTradeNoUsesOutTradeNoWhenPaymentTradeNoAlreadyExistsFor
 	redeemRepo := &paymentOrderLifecycleRedeemRepo{
 		codesByCode: map[string]*billing.RedeemCode{
 			order.RechargeCode: {
-				ID:     1,
-				Code:   order.RechargeCode,
-				Type:   billing.RedeemTypeBalance,
-				Value:  order.Amount,
-				Status: billing.StatusUnused,
+				ID:      1,
+				Code:    order.RechargeCode,
+				Type:    billing.RedeemTypeBalance,
+				Value:   order.Amount,
+				Status:  billing.StatusUnused,
+				MaxUses: 1,
 			},
 		},
 	}
@@ -690,7 +694,9 @@ func TestCancelOrderReturnsStatusUnavailableWhenProviderQueryFails(t *testing.T)
 	reloaded, getErr := client.PaymentOrder.Get(ctx, order.ID)
 	require.NoError(t, getErr)
 	require.Equal(t, payment.OrderStatusPending, reloaded.Status)
-	require.True(t, svc.HasAuditLog(ctx, order.ID, "PAYMENT_CANCEL_FAILED"))
+	hasAudit, auditErr := svc.HasAuditLog(ctx, order.ID, "PAYMENT_CANCEL_FAILED")
+	require.NoError(t, auditErr)
+	require.True(t, hasAudit)
 }
 
 // TestCancelOrderMovesToProcessingWhenCloseRacesWithCheckoutCompletion supplies
@@ -753,7 +759,9 @@ func TestExpireTimedOutOrdersKeepsPendingWhenCloseAndRequeryRemainUncertain(t *t
 	reloaded, getErr := client.PaymentOrder.Get(ctx, order.ID)
 	require.NoError(t, getErr)
 	require.Equal(t, payment.OrderStatusPending, reloaded.Status)
-	require.True(t, svc.HasAuditLog(ctx, order.ID, "PAYMENT_CANCEL_FAILED"))
+	hasAudit, auditErr := svc.HasAuditLog(ctx, order.ID, "PAYMENT_CANCEL_FAILED")
+	require.NoError(t, auditErr)
+	require.True(t, hasAudit)
 }
 
 // TestExpireTimedOutOrdersBacksOffAfterProviderFailure scans one overdue order
@@ -835,7 +843,9 @@ func TestReconcileProcessingOrdersFinalizesFailureAndAuditsStaleOnlyOnce(t *test
 	reloaded, err := client.PaymentOrder.Get(ctx, staleOrder.ID)
 	require.NoError(t, err)
 	require.Equal(t, payment.OrderStatusExpired, reloaded.Status)
-	require.True(t, svc.HasAuditLog(ctx, staleOrder.ID, "PAYMENT_FAILED"))
+	hasAudit, auditErr := svc.HasAuditLog(ctx, staleOrder.ID, "PAYMENT_FAILED")
+	require.NoError(t, auditErr)
+	require.True(t, hasAudit)
 }
 
 // TestReconcileProcessingOrdersRecoversPaidOrderAfterServiceRestart constructs
@@ -1091,11 +1101,12 @@ func TestReconcilePendingPaymentOrdersBackfillsPaidOrder(t *testing.T) {
 	redeemRepo := &paymentOrderLifecycleRedeemRepo{
 		codesByCode: map[string]*billing.RedeemCode{
 			order.RechargeCode: {
-				ID:     1,
-				Code:   order.RechargeCode,
-				Type:   billing.RedeemTypeBalance,
-				Value:  order.Amount,
-				Status: billing.StatusUnused,
+				ID:      1,
+				Code:    order.RechargeCode,
+				Type:    billing.RedeemTypeBalance,
+				Value:   order.Amount,
+				Status:  billing.StatusUnused,
+				MaxUses: 1,
 			},
 		},
 	}
@@ -1242,11 +1253,12 @@ func TestVerifyOrderByOutTradeNoUsesOutTradeNoWhenPaymentTradeNoAlreadyExistsFor
 	redeemRepo := &paymentOrderLifecycleRedeemRepo{
 		codesByCode: map[string]*billing.RedeemCode{
 			order.RechargeCode: {
-				ID:     1,
-				Code:   order.RechargeCode,
-				Type:   billing.RedeemTypeBalance,
-				Value:  order.Amount,
-				Status: billing.StatusUnused,
+				ID:      1,
+				Code:    order.RechargeCode,
+				Type:    billing.RedeemTypeBalance,
+				Value:   order.Amount,
+				Status:  billing.StatusUnused,
+				MaxUses: 1,
 			},
 		},
 	}

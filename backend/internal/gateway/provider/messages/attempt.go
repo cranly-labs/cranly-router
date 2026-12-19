@@ -63,6 +63,9 @@ type attempt struct {
 	// ctx retains the attempt execution context for effort-aware model mapping
 	// callbacks invoked without a context parameter.
 	ctx context.Context
+	// searcher retains the snapshot returned by ShouldEmulate so Emulate does
+	// not reread searchtools.SearchSource.Current.
+	searcher searchtools.Searcher
 	// Credential saves token and tokenType even with a resolution error;
 	// Transport then selects proxyURL, and Execute consumes those values
 	// after callers check the error.
@@ -130,15 +133,19 @@ func (a *attempt) input() conversation.MessageInput {
 }
 
 // ShouldEmulate delegates search admission using the selected provider and
-// group.
+// group, retaining the snapshotted searcher for Emulate.
 func (a *attempt) ShouldEmulate(ctx context.Context, group *int64, body []byte) bool {
-	return a.s.shouldEmulate(ctx, a.provider, group, body)
+	searcher, ok := a.s.shouldEmulate(ctx, a.provider, group, body)
+	a.searcher = searcher
+	return ok
 }
 
 // Emulate delegates parsed Messages search execution and returns its completion
-// observations.
+// observations using the searcher snapshotted by ShouldEmulate.
 func (a *attempt) Emulate(ctx context.Context, p *requeststate.ParsedRequest) (*gatewayexecution.NativeResult, error) {
-	return a.s.emulate(ctx, a.c, a.provider, p)
+	searcher := a.searcher
+	a.searcher = nil
+	return a.s.emulate(ctx, a.c, a.provider, p, searcher)
 }
 
 // MappedModel returns the selected effort-aware provider mapping for the
@@ -295,9 +302,14 @@ func (a *attempt) NormalizeDateline(ctx context.Context, body []byte) ([]byte, b
 }
 
 // PrepareNativeReplay unpacks matching trc1 continuity envelopes or strips
-// incompatible envelopes for native Messages forwarding.
+// incompatible envelopes for native Messages forwarding and marks the attempt
+// state so request builders do not repeat the scan.
 func (a *attempt) PrepareNativeReplay(ctx context.Context, body []byte, model string) ([]byte, error) {
-	return a.s.prepareNativeMessagesReplay(ctx, a.provider, model, body)
+	rewritten, err := a.s.prepareNativeMessagesReplay(ctx, a.provider, model, body)
+	if err == nil && a.state != nil {
+		a.state.NativeReplayPrepared = true
+	}
+	return rewritten, err
 }
 
 // PlatformModel returns the Anthropic wire identifier for the supplied mapped

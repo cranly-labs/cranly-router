@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -34,7 +35,7 @@ const (
 	DefaultPingInterval            = 10 * time.Second                 // default wait heartbeat interval
 
 	// SSEPingFormatClaude is the Claude/Anthropic SSE ping format.
-	SSEPingFormatClaude SSEPingFormat = "data: {\"type\": \"ping\"}\n\n"
+	SSEPingFormatClaude SSEPingFormat = "event: ping\ndata: {\"type\": \"ping\"}\n\n"
 	// SSEPingFormatNone disables ping output.
 	SSEPingFormatNone SSEPingFormat = ""
 	// SSEPingFormatComment is an SSE comment ping for OpenAI/Codex CLI clients.
@@ -211,35 +212,6 @@ func (h *ConcurrencyHelper) withAPIKeySlot(ctx context.Context, apiKeyID int64, 
 	}
 }
 
-// AcquireProviderSlotWithWait first attempts provider admission, then delegates
-// waiting with the default budget when busy. Accepted callers own the release
-// callback; streaming heartbeats update streamStarted so later errors can use
-// the committed response format.
-func (h *ConcurrencyHelper) AcquireProviderSlotWithWait(c *gin.Context, providerID int64, maxConcurrency int, isStream bool, streamStarted *bool) (func(), error) {
-	ctx := c.Request.Context()
-
-	releaseFunc, acquired, err := h.TryAcquireProviderSlot(ctx, providerID, maxConcurrency)
-	if err != nil {
-		return nil, err
-	}
-
-	if acquired {
-		return releaseFunc, nil
-	}
-
-	// Immediate provider admission found no capacity, so use the scheduler wait
-	// budget while carrying any heartbeat commitment into subsequent error output.
-	return h.waitForSlotWithPing(c, "provider", providerID, maxConcurrency, isStream, streamStarted)
-}
-
-// waitForSlotWithPing delegates waiting using the default thirty-second
-// concurrency budget. It skips an immediate acquisition attempt because its
-// caller has already tried, and the observer tracks keepalive output during the
-// remaining wait.
-func (h *ConcurrencyHelper) waitForSlotWithPing(c *gin.Context, slotType string, id int64, maxConcurrency int, isStream bool, streamStarted *bool) (func(), error) {
-	return h.WaitForSlotWithPingTimeout(c, slotType, id, maxConcurrency, maxConcurrencyWait, isStream, streamStarted, false)
-}
-
 // WaitForSlotWithPingTimeout delegates bounded slot waiting and optional
 // immediate admission to the scheduler. Slot type user selects user capacity;
 // other values use provider capacity. Accepted callers release ownership, and
@@ -305,6 +277,54 @@ func WaitObserver(c *gin.Context, format SSEPingFormat, interval time.Duration, 
 		flusher.Flush()
 		return nil
 	}}
+}
+
+// SSEPingFormatForProtocol returns the wait heartbeat wire format matching the
+// inbound client protocol.
+func SSEPingFormatForProtocol(source protocol.ProtocolID) SSEPingFormat {
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
+		return SSEPingFormatClaude
+	case protocol.ProtocolGeminiGenerateContent:
+		return SSEPingFormatGemini
+	default:
+		return SSEPingFormatComment
+	}
+}
+
+// PingInterval returns the configured wait heartbeat interval, or
+// DefaultPingInterval when h is nil or has a nonpositive interval.
+func (h *ConcurrencyHelper) PingInterval() time.Duration {
+	if h == nil || h.pingInterval <= 0 {
+		return DefaultPingInterval
+	}
+	return h.pingInterval
+}
+
+// WithPingFormat returns a shallow copy of h configured with format while
+// retaining its concurrency service, Key resolver, and ping interval. A nil
+// receiver produces a helper using format and DefaultPingInterval.
+func (h *ConcurrencyHelper) WithPingFormat(format SSEPingFormat) *ConcurrencyHelper {
+	if h == nil {
+		return NewConcurrencyHelper(nil, format, 0)
+	}
+	if h.pingFormat == format {
+		return h
+	}
+	copied := *h
+	copied.pingFormat = format
+	return &copied
+}
+
+// ForProtocol returns a helper using the inbound protocol's SSE ping format
+// while preserving the receiver's concurrency service, Key resolver, and ping
+// interval. When pings are disabled (SSEPingFormatNone) or source is empty, h
+// is returned unchanged.
+func (h *ConcurrencyHelper) ForProtocol(source protocol.ProtocolID) *ConcurrencyHelper {
+	if h == nil || h.pingFormat == SSEPingFormatNone || source == "" {
+		return h
+	}
+	return h.WithPingFormat(SSEPingFormatForProtocol(source))
 }
 
 // Service returns the shared concurrency service bound to this helper. A nil

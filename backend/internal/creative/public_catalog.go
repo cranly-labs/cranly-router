@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -61,6 +62,8 @@ type creativeModelRoute struct {
 	Attributes modelcatalog.Attributes
 	// common attributes per operation
 	OperationAttributes map[string]modelcatalog.Attributes
+	// matched platforms per operation
+	OperationPlatforms map[string][]string
 	// Platform names the chosen platform; Model is its first resolved
 	// upstream image name; ReferenceModel carries any resolved reference or
 	// canonical author model identity for token estimation.
@@ -131,7 +134,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 		if !user.CanBindGroup(group.ID, group.IsExclusive) {
 			continue
 		}
-		if !group.AllowImageGeneration || !group.Active || group.ClaudeCodeOnly {
+		if !group.AllowsImageGeneration() || !group.Active || group.ClaudeCodeOnly {
 			continue
 		}
 		platformOperations := groupOperations(group)
@@ -300,7 +303,7 @@ func (s *Public) ListCreativeModelCandidates(ctx context.Context) ([]CreativeMod
 	out := make([]CreativeModelCandidate, 0)
 	for i := range groups {
 		group := &groups[i]
-		if !group.Active || !group.AllowImageGeneration || group.ClaudeCodeOnly {
+		if !group.Active || !group.AllowsImageGeneration() || group.ClaudeCodeOnly {
 			continue
 		}
 		operations := groupOperations(group)
@@ -363,14 +366,7 @@ func (s *Public) CreativePrice(ctx context.Context, group *GroupView, model, ima
 // supported platform. OpenAI includes inpaint, Gemini and Grok allow
 // generation/edit, and an unknown platform returns nil.
 func CreativeOperationsForPlatform(platform string) []string {
-	switch strings.TrimSpace(platform) {
-	case PlatformOpenAI:
-		return []string{CreativeOperationGenerate, CreativeOperationEdit, CreativeOperationInpaint}
-	case PlatformGemini, PlatformGrok:
-		return []string{CreativeOperationGenerate, CreativeOperationEdit}
-	default:
-		return nil
-	}
+	return gatewayimage.OperationsForPlatform(platform)
 }
 
 // CreativeCapabilitiesForModel returns media choices with one-output and

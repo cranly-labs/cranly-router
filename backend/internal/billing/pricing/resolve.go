@@ -139,6 +139,9 @@ func ApplyPricingModifiers(resolved *ResolvedPricing, config *ModelPricingEntry)
 	}
 	if config.TimePricing != nil && len(config.TimePricing.Periods) > 0 {
 		merged.TimePricing = config.Clone().TimePricing
+		// Replace any built-in catalog schedule on the shallow base copy so only
+		// one time-pricing layer applies during settlement and display.
+		pricing.TimePricing = nil
 	}
 	resolved.ConfigPricing = &merged
 	ApplyResolvedFastModeMultiplier(resolved, &merged)
@@ -241,14 +244,6 @@ func (r *ResolvedPricing) tokenPricingForInterval(interval *PricingInterval) *Mo
 	pricing := IntervalToModelPricingWithBase(interval, r.SupportsCacheBreakdown, r.ConfigPricing, r.BasePricing)
 	pricing.SupportsServiceTier = r.SupportsServiceTier
 	return pricing
-}
-
-// HasEffectivePricing reports usable configuration-source resolution with an
-// effective card. It excludes unpriced results and catalog-source modifier
-// cards, even when those cards are present. Nil resolution returns false for
-// this narrower configuration check.
-func (r *ResolvedPricing) HasEffectivePricing() bool {
-	return r != nil && !r.IsUnpriced() && r.Source == PricingSourceConfig && r.ConfigPricing != nil && r.ConfigPricing.HasEffectivePricing()
 }
 
 // HasConfiguredPricing reports whether resolution retained a configuration
@@ -442,6 +437,20 @@ func MultiplyModelPricing(pricing *ModelPricing, multiplier float64) *ModelPrici
 	scaled.CacheCreation30mPrice = MultiplyPricePointer(scaled.CacheCreation30mPrice, multiplier)
 	scaled.CacheCreation12hPrice = MultiplyPricePointer(scaled.CacheCreation12hPrice, multiplier)
 	scaled.ImageOutputPricePerToken *= multiplier
+	if len(pricing.ServiceTierPrices) > 0 {
+		rules := slices.Clone(pricing.ServiceTierPrices)
+		for i, rule := range rules {
+			if len(rule.Amounts) == 0 {
+				continue
+			}
+			amounts := make(map[string]float64, len(rule.Amounts))
+			for key, amount := range rule.Amounts {
+				amounts[key] = amount * multiplier
+			}
+			rules[i].Amounts = amounts
+		}
+		scaled.ServiceTierPrices = rules
+	}
 	return &scaled
 }
 

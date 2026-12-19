@@ -276,7 +276,7 @@ func (s *APIKeyRepoSuite) TestGetByKeyForAuth_PreservesSelectedGroupFields() {
 		protocol.ProtocolOpenAIResponses,
 		protocol.ProtocolOpenAIChatCompletions,
 	}, got.Group.AllowedProtocols)
-	s.Require().Equal("gpt-5.4", got.Group.DefaultMappedModel)
+	s.Require().Empty(got.Group.DefaultMappedModel)
 	s.Require().Equal(routing.GroupSchedulerTypeAdvanced, got.Group.SchedulerType)
 	s.Require().NotNil(got.Group.AdvancedSchedulerOverrides.LBTopK)
 	s.Require().Equal(4, *got.Group.AdvancedSchedulerOverrides.LBTopK)
@@ -631,30 +631,6 @@ func (s *APIKeyRepoSuite) TestIncrementQuotaUsed_DeletedKey() {
 
 	_, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 1.0)
 	s.Require().ErrorIs(err, apikey.ErrAPIKeyNotFound, "已删除的 key 应返回 ErrAPIKeyNotFound")
-}
-
-// TestIncrementQuotaUsedAndGetState starts with usage below a quota and adds an
-// amount exceeding it. Returned and reloaded states record 3.5 usage with
-// quota_exhausted status.
-func (s *APIKeyRepoSuite) TestIncrementQuotaUsedAndGetState() {
-	user := s.mustCreateUser("quota-state@test.com")
-	key := s.mustCreateApiKey(user.ID, "sk-quota-state", "QuotaState", nil)
-	key.Quota = 3
-	key.QuotaUsed = 1
-	s.Require().NoError(s.repo.Update(s.ctx, key, apikey.APIKeyUpdateFields{Quota: true, QuotaUsed: true}), "Update quota")
-
-	state, err := s.usage.IncrementQuotaUsedAndGetState(s.ctx, key.ID, 2.5)
-	s.Require().NoError(err, "IncrementQuotaUsedAndGetState")
-	s.Require().NotNil(state)
-	s.Require().Equal(3.5, state.QuotaUsed)
-	s.Require().Equal(3.0, state.Quota)
-	s.Require().Equal(apikey.StatusAPIKeyQuotaExhausted, state.Status)
-	s.Require().Equal(key.Key, state.Key)
-
-	got, err := s.repo.GetByID(s.ctx, key.ID)
-	s.Require().NoError(err, "GetByID")
-	s.Require().Equal(3.5, got.QuotaUsed)
-	s.Require().Equal(apikey.StatusAPIKeyQuotaExhausted, got.Status)
 }
 
 // TestIncrementQuotaUsed_Concurrent performs ten PostgreSQL usage increments
