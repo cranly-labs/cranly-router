@@ -91,7 +91,7 @@ docker compose -f deploy/docker-compose.dev.yml up --build
 | 模块 | 核心边界与专项约束 |
 | --- | --- |
 | `plugin` | 核心可引用独立 SDK 的 manifest、索引与生成 proto 类型；go-plugin、gRPC、进程、包文件与测试宿主归适配或测试层；禁止核心引用 SDK 运行时与文件实现 |
-| `creative` | 核心、HTTP、PostgreSQL、Redis 与平台适配层分角色门禁；创作台生图执行经 `app` 装配复用 `gateway/media` 与 `gateway/provider/imageforward`；任务资金存储参与者不自启也不提交事务 |
+| `creative` | 核心、HTTP、PostgreSQL、Redis 与平台适配层分角色门禁；创作台生图执行经 `app` 装配复用 `gateway/generation` 与 `gateway/provider/images`；任务资金存储参与者不自启也不提交事务 |
 | `billing` | PostgreSQL 与 Redis 适配层不互继承存储客户端权限；同连接资金参与和跨存储读取限定至具体文件与目标包；公告与用户读取直接使用 `identity` 数据 |
 | `identity`、`team`、`apikey` | 仅测试使用的私有转接放进匹配标签的 `_test.go`，生产代码不保留算法副本 |
 | `usage`、`audit`、`ops` | 用户、Key、团队用量 SQL 参与函数复用调用方连接（禁逐条查或分页后排序）；核心不依赖旧实体、Gin 或具体存储；`querycache` 与 `logevent` 按纯包约束；历史许可精确到文件与 import |
@@ -244,6 +244,12 @@ make -C backend generate
 <a id="protocol_conversion_testing"></a>
 ### 协议转换测试与缺陷回归
 
+全协议[执行矩阵](../../backend/internal/app/testdata/golden/execution_matrix.tsv)以单个启用目标枚举原生与可转换组合，区分 Gemini 对话、生图、编辑和 OpenAI 的不同 OAuth 身份。未列出的组合须拒绝。该矩阵表示协议资格，提供商与最终模型还需满足实际执行条件。
+
+`TestGatewayExecutionMatrix` 对每个可达组合建立独立子测试，使用应用路由、合成凭据和本地 HTTP 或 WebSocket 上游检查请求、响应及完成记录。新增操作需在 `executionRoute.execute` 或相应场景中提供测试输入、交付标记和完成判据。辅助操作由 `TestExecutionEvidence` 检查测试归属。
+
+运行 `python3 tools/check_gateway_mutations.py` 验证关键回归用例。脚本先在原代码运行指定测试，再用临时 Go overlay 单独引入错误。只有目标用例确实失败才通过，编译错误、找不到测试或替换位置失效均会导致检查失败。脚本无需真实凭据，不更改源码与黄金文件。
+
 协议转换与网关兼容路由按 T1 到 T6 分六层验证。T1 到 T5 为无标签单元测试，无需 Docker 与外网；T6 驱动真实 CLI 客户端子进程，默认跳过，推送前快检 `tools/check_changed.py` 不启动 T6。
 
 | 层 | 名称 | 位置 | 验证内容 | 运行时机 |
@@ -364,10 +370,10 @@ make security
 | 用量与观测 | 真实队列、事务、取消事件和查询次数证据，仅编译或跳过无效 |
 | 上游平台 | 分别验证 HTTP 提交、语义输出、可重试窗口和已观测用量；涉及协议转换或非标准线格式时同步覆盖 `protocol/testkit` 定律与脱敏录制语料，本地夹具不代替真实供应商验证 |
 | 通知、站点、审核、搜索 | 真实 SMTP/TLS 夹具、页面文件访问边界、PG 审核回滚、Redis 预占释放、配置交错与有界关闭 |
-| 网关 | 核对实际输出、HTTP 提交和重试窗口，协议选路、回退与流转换改动须通过 `TestProtocolLab` 与 `make test-clientlab`；对完成队列、模型快照、WS/Live、规则发布跑定向 `-race`；共享第三方全局设置的顶层测试可分开执行并保留日志 |
+| 网关 | 核对实际输出、HTTP 提交和重试窗口，协议选路、回退与流转换改动须通过 `TestProtocolLab` 与 `make test-clientlab`；对完成队列、模型快照、WS、规则发布跑定向 `-race`；共享第三方全局设置的顶层测试可分开执行并保留日志 |
 | 创作台 | 真实 PG 验证写任务表失败回滚与旧请求 ID 重放；本地夹具代替收费生成；分别验证元数据、输出保存（失败不重调上游）和资金变化，临时 Redis 故障不直接判结果丢失 |
 | 调度 | 兼容报文验证存储格式；核对实际资源数量以验证取得、故障放行、重复释放、锁过期继任和取消 |
-| 纯规则与目录 | 直接传值测试规则，并在调用方验证平台选择、失败取消和热更新；组合测试对照前端 fixture 校验完整管理员目录 JSON、27 项顺序与 TS 类型，禁改夹具掩盖差异 |
+| 纯规则与目录 | 直接传值测试规则，并在调用方验证平台选择、失败取消和热更新；组合测试对照前端 fixture 校验完整管理员目录 JSON、26 项顺序与 TS 类型，禁改夹具掩盖差异 |
 | 推广与支付 | 真实 PG 验证 Promo、返利、订单履约与退款短事务；本地夹具模拟渠道；回退新退款代码前须核实并保留 `REFUND_PREPARED` 记录，不可直接替换二进制重退 |
 | 备份与维护 | 隔离 PG、本地 S3/HTTP 夹具与临时可执行文件；恢复覆盖提交、SQL 失败回滚、输入中断和取消；系统锁覆盖同业务 ID 不同认领版本；初始化与维护命令验证退出前释放连接，Wire 可重复生成，Ent 与已发布 SQL 不变 |
 | 装配与环境 | 覆盖无标签、`integration`、`wireinject`、`embed` 和多 OS 文件选择；备份恢复需 PATH 中有 PG 18 的 `pg_dump`/`psql`；时间戳断言对比库内读回值（Ent 内存纳秒值不可直接对比 PG 微秒值） |

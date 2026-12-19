@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -184,9 +184,10 @@ func (*streamReplayTestPort) ShouldParseUsage(event string) bool {
 // ParseUsage writes fixed positive input and output token counts into u when
 // RelayTurn observes a terminal usage frame. Callers pass a non-nil ForwardUsage
 // pointer owned by the active turn.
-func (*streamReplayTestPort) ParseUsage(_ []byte, u *wire.ForwardUsage) {
+func (*streamReplayTestPort) ParseUsage(_ []byte, u *wire.ForwardUsage) protocol.UsageState {
 	u.InputTokens = 5
 	u.OutputTokens = 2
+	return protocol.UsageValid
 }
 
 // MarkCyber performs no risk updates in unit tests.
@@ -278,7 +279,7 @@ func (*streamReplayTestPort) Failure(_ int, _ map[string][]string, _ []byte, msg
 }
 
 // Warning returns nil because upstream risk warnings are inactive in these unit tests.
-func (*streamReplayTestPort) Warning(string, []byte) *forwardcore.UpstreamWarning { return nil }
+func (*streamReplayTestPort) Warning(string, []byte) *gatewayexecution.UpstreamWarning { return nil }
 
 // IsToken reports false because scripted responses emit terminal events directly.
 func (*streamReplayTestPort) IsToken(string) bool { return false }

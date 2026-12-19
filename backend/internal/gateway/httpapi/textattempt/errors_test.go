@@ -10,9 +10,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -24,11 +23,11 @@ import (
 // Chat, and OpenAI Messages attempt bridges must render the retained 429
 // failover error instead of initial selection diagnosis.
 func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *testing.T) {
-	failoverErr := &forwardcore.UpstreamFailoverError{
+	failoverErr := &failover.UpstreamFailoverError{
 		StatusCode:   http.StatusTooManyRequests,
 		ResponseBody: []byte(`{"error":{"message":"rate limited"}}`),
 	}
-	last := &textflow.AttemptFailure{Cause: failoverErr, Policy: failoverErr.RetryFailure()}
+	last := &failover.AttemptFailure{Cause: failoverErr, Policy: failoverErr.RetryFailure()}
 	selectErr := &routing.GroupModelUnsupportedError{RequestedModel: "gpt-5.4", AvailableModels: []string{"gpt-5.4-mini"}}
 	gid := int64(9)
 	groupID := &gid

@@ -15,11 +15,10 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -115,7 +114,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		return routeErr
 	}
 	wsDecision := s.Selection.ResolveTransport(provider)
-	forceHTTPBridge := provider.Record.Platform == capability.PlatformGrok || provider.Route.Protocol() == protocol.ProtocolOpenAIResponses
+	forceHTTPBridge := provider.Record.Platform == capability.PlatformGrok || provider.Route.Execution().ResponsesOverHTTP()
 	if !forceHTTPBridge && s.shouldBridgeOpenAIWSPassthroughFirstMessage(provider, firstClientMessage) && !responsesWSHTTPBridgeAllowed(c, provider) {
 		return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "request exceeds the websocket size threshold and HTTP conversion is not allowed", nil)
 	}
@@ -418,7 +417,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			}
 			return s.resolveGrokWSCacheIdentity(turnContext, c, provider, body, model)
 		},
-		BridgeFn: func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*forward.OpenAIResult, error) {
+		BridgeFn: func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*gatewayexecution.Observation, error) {
 			if hooks != nil && hooks.ContextForTurn != nil {
 				ctx = hooks.ContextForTurn(turn)
 			}
@@ -457,7 +456,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			}
 			return &wsIngressLease{lease}, nil
 		},
-		RelayFn: func(turn int, lease gatewayws.ConnLease, input gatewayws.ClientPayload) (*forward.OpenAIResult, error) {
+		RelayFn: func(turn int, lease gatewayws.ConnLease, input gatewayws.ClientPayload) (*gatewayexecution.Observation, error) {
 			turnCtx := ctx
 			if hooks != nil && hooks.ContextForTurn != nil {
 				if resolved := hooks.ContextForTurn(turn); resolved != nil {

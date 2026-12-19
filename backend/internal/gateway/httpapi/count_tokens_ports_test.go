@@ -13,8 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -83,7 +82,7 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 			t.Fatal("未预期的选择失败")
 			return false
 		},
-		Failure: func(*gin.Context, *forwardcore.UpstreamFailoverError, string, bool) { t.Fatal("未预期的耗尽") },
+		Failure: func(*gin.Context, *failover.UpstreamFailoverError, string, bool) { t.Fatal("未预期的耗尽") },
 	}
 	handler := NewCountTokensHandler(1<<20, 2, ports, fixture)
 	response := httptest.NewRecorder()
@@ -160,7 +159,7 @@ func TestCountAttemptForwardFailedClientDisconnectMarks499(t *testing.T) {
 	cancel()
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil).WithContext(ctx)
 	attempt := &countAttempt{c: c, log: zap.NewNop()}
-	attempt.ForwardFailed(textflow.Selection{Provider: provider.ProviderSnapshot{ID: 11}}, context.Canceled)
+	attempt.ForwardFailed(failover.Selection{Provider: provider.ProviderSnapshot{ID: 11}}, context.Canceled)
 	require.Equal(t, StatusClientClosedRequest, c.Writer.Status())
 	require.Empty(t, rec.Body.String())
 }

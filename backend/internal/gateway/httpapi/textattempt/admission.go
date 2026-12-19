@@ -5,10 +5,9 @@ import (
 
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 )
 
 // admission.go binds attempt capacity and checks replay safety against delivered output.
@@ -25,9 +24,9 @@ func (b *textSession) Acquire() bool {
 	return acquired
 }
 
-func (b *textSession) RetryReady(failure *textflow.AttemptFailure) bool {
+func (b *textSession) RetryReady(failure *failover.AttemptFailure) bool {
 	err := failure.Cause
-	var failoverErr *forwardcore.UpstreamFailoverError
+	var failoverErr *failover.UpstreamFailoverError
 	if !errors.As(err, &failoverErr) {
 		return false
 	}
@@ -57,4 +56,12 @@ func (b *textSession) RetryReady(failure *textflow.AttemptFailure) bool {
 		*b.streamStarted = true
 	}
 	return true
+}
+
+// Release retires an acquired slot on dispatch or an expired reservation.
+func (b *textSession) Release() {
+	if release := b.providerReleaseFunc; release != nil {
+		b.providerReleaseFunc = nil
+		release()
+	}
 }

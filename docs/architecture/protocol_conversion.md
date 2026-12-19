@@ -144,7 +144,7 @@ Antigravity 恢复重试把工具历史转为文本时记录 `tool_history_inlin
 
 | 字段组 | 主要字段 | 控制行为 |
 | --- | --- | --- |
-| 工具能力 | `Tools`、`ToolNameMaxBytes` | 声明原生支持的 `function`、`custom`、`namespace`、`client_search`、`hosted_web_search` 掩码及函数名字节上限 |
+| 工具能力 | `Tools`、`ToolNameMaxBytes`、`GoogleSearchStandaloneOnly`、`PreserveSearchToolMode` | 声明原生支持的 `function`、`custom`、`namespace`、`client_search`、`hosted_web_search` 掩码、函数名字节上限及 Google Search 独占和自动模式约束 |
 | 连续性与推理历史 | `ReplayScheme`、`ProviderID`、`ReasoningHistory`、`PlaceholderToken` | 指定端点签发与接受的令牌方案、账号绑定提供商 ID、明文推理回传范围（`none`、`tool_turns`、`all`）及无签名调用占位符 |
 | 推理预算与档位 | `Reasoning`、`StripEffort` | 提供模型支持的思考开关、档位集合、预算上下限与输出余量，并在需要时剥离出站线级 `effort` |
 | Schema 与参数过滤 | `SchemaDialect`、`DropTemperature`、`DropTopP`、`DropTopK`、`OmitStopSequences` | 选择 JSON Schema 清洗方言（标准透传、Gemini 大写类型子集、Antigravity 小写七键白名单加描述约束提示）并按模型属性剔除禁用的采样和停止序列参数 |
@@ -284,6 +284,17 @@ Responses 客户端支持 `custom` 自由语法工具、`namespace` 作用域工
 
 四个接入点遇到客户端工具名称冲突或非法声明时直接返回本地 HTTP 400（WebSocket 关闭码 `1008`），并标记模型能力类本地拒绝以跳过外层切号与提供商健康扣分。
 
+<a id="google_search_adaptation"></a>
+### 搜索工具转换
+
+Responses、Messages 和 Chat 转 GenerateContent 时，在 `lowerTools` 展平命名空间、提升发现的声明和降级客户端工具后，按[提供商能力](../interfaces/gemini_upstream.md#gemini_mixed_tools)与最终函数集合选择至多一个托管搜索声明。客户端 `tool_search` 和同名普通函数仍按函数处理。
+
+- Responses 和 Chat 保留托管工具原文，同时将 `external_web_access` 解码为可选布尔值。显式 `false` 限制为缓存搜索，不得提升为实时 Google Search。`tool_choice: none`、指定函数或允许列表排除搜索时也不发送托管搜索。
+- 独占模式下遇到函数时移除可选搜索，按原始工具坐标记录 `hosted_tool_dropped`。搜索未发出时不派生混用标记。无函数时省略函数调用配置。
+- [Gemini 混合工具](https://aistudio.google.com/docs/tool-combination?generate-content=true)设置 `includeServerSideToolInvocations: true`。显式自动选择使用 `VALIDATED`，未指定时使用上游默认值。Antigravity 和 OpenCode 保留原有自动模式。纯函数保留原模式，限制函数名时使用支持名单的 `VALIDATED` 或 `ANY`。
+- 允许列表只写入仍可调用的函数名。移除选项或省略选择器时记录 `tool_choice_approximated`。限定列表中的函数全部失效时禁止调用函数，不能放宽到全部函数。
+- Google Search 不能通过 `allowedFunctionNames` 强制调用。指定托管搜索或要求调用且没有可选函数时返回本地 400，不发往上游。协议转换不为工具互斥增加重试。
+
 <a id="gateway_integration"></a>
 ## 网关接线形态
 
@@ -297,7 +308,7 @@ Chat 嵌套音频可转为 Responses 内联 data URL（保留同源 PCM 格式�
 | --- | --- | --- |
 | Responses（OpenAI 兼容平台） | 承接跨协议请求及 `/v1/chat/completions` 上带顶层 `input` 的 Cursor 请求；每轮编码完整对话历史并复用摘要链 `prompt_cache_key` | 执行 Todo 守卫与模型参数修正，经 Responses 合并流式/缓冲读取器输出 |
 | Chat（OpenAI 兼容平台） | 直接从 `trc1:plain` 信封恢复推理文本 | 按目标模型属性修正采样与参数，经 Raw Chat 合并流式/缓冲读取器输出 |
-| Messages（Anthropic、Vertex、Bedrock 与兼容端点） | 保持「客户端身份拟态 -> 缓存断点上限裁剪 -> 强制 1h TTL 注入」顺序 | 接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥，经 Messages 合并读取器输出 |
+| Messages（Anthropic、Vertex、Bedrock 与兼容端点） | 保持「客户端身份拟态 -> 缓存断点上限裁剪 -> 强制 1h TTL 注入」顺序 | 接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥，官方与兼容端点共用一次 IR 编码、签名恢复和关闭流程。由 `upstream/anthropic` 处理 SSE 或缓冲结果，保留原生用量分桶 |
 | Grok 跨协议转 Responses | Chat、Gemini 与 Messages 客户端统一设 `Dialect.OmitStoreAndInclude = true` | 按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 |
 | GenerateContent（Gemini 与 OpenCode Gemini） | 含带 `input` 的 Cursor Chat 单跳，按 `(APIKeyID, ProviderID, mappedModel)` 注入 `CallMemory`；`/v1/messages/count_tokens` 清空 `ReplayScheme` 与 `PlaceholderToken` 后包装为 `countTokens` 请求体 | 保留 AI Studio 归一化、Code Assist 包装及 Vertex/OpenCode 头适配，经 Gemini 合并读取器输出 |
 | Antigravity（`v1internal` GenerateContent） | 含带 `input` 的 Cursor Chat 单跳，按模型族推导 `SchemaAntigravity` 方言与 `(APIKeyID, ProviderID, mappedModel)` 作用域 `CallMemory` | 编码后依次执行身份补丁、请求体清洗与 `v1internal` 封装，经 Antigravity 合并读取器输出 |

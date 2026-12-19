@@ -191,6 +191,7 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 	scanner := options.Scanner(resp.Body)
 
 	var usage wire.ForwardUsage
+	var state protocol.UsageState
 
 	clientDisconnected := false
 	clientOutputStarted := false
@@ -251,7 +252,9 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 				terminal.ObserveDataLine(trimmedPayload)
 				if trimmedPayload != "[DONE]" {
 					options.Observe([]byte(trimmedPayload), wire.OpenAIChatCompletionServiceTierEventType([]byte(trimmedPayload)))
-					if u := wire.ExtractCCStreamUsage(payload); u != nil {
+					u, observed := wire.ReadChatUsage(payload)
+					state = max(state, observed)
+					if u != nil {
 						usage = *u
 					}
 				}
@@ -279,6 +282,7 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 
 	resultWithUsage := func() *CompatResponseResult {
 		return &CompatResponseResult{
+			UsageState:      state,
 			RequestID:       requestID,
 			UpstreamHeaders: resp.Header,
 			Usage:           usage,
@@ -383,7 +387,10 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 	}
 
 	var usage wire.ForwardUsage
-	if parsedUsage, ok := wire.ExtractOpenAIUsageFromJSONBytes(respBody); ok {
+	var state protocol.UsageState
+	parsedUsage, observed, ok := wire.ReadUsage(respBody)
+	state = observed
+	if ok {
 		usage = parsedUsage
 	}
 	if IsEventStreamResponse(resp.Header) || wire.BodyHasSSEFraming(respBody) {
@@ -392,11 +399,14 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 		// replacing earlier ones.
 		options.ObserveSSE(string(respBody))
 		wire.ForEachOpenAISSEFrame(string(respBody), func(_ string, payload []byte) {
-			if parsed, ok := wire.ExtractOpenAIUsageFromJSONBytes(payload); ok {
+			parsed, observed, ok := wire.ReadUsage(payload)
+			state = max(state, observed)
+			if ok {
 				usage = parsed
 			}
-			if parsed := wire.ExtractCCStreamUsage(string(payload)); parsed != nil {
-				usage = *parsed
+			if direct, validity := wire.ReadChatUsage(string(payload)); direct != nil {
+				state = max(state, validity)
+				usage = *direct
 			}
 		})
 	} else {
@@ -421,6 +431,7 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 	_, _ = c.Writer.Write(respBody)
 
 	return &CompatResponseResult{
+		UsageState:      state,
 		RequestID:       requestID,
 		UpstreamHeaders: resp.Header,
 		Usage:           usage,
@@ -487,6 +498,7 @@ func ReadRawChatConvertedBuffered(
 
 	var modelObserver protocol.ResponseModelObserver
 	var usage wire.ForwardUsage
+	var state protocol.UsageState
 	var summaryServiceTier string
 
 	resultWithUsage := func() *CompatResponseResult {
@@ -499,6 +511,7 @@ func ReadRawChatConvertedBuffered(
 			resolved = options.ResolvedServiceTier()
 		}
 		return &CompatResponseResult{
+			UsageState:            state,
 			RequestID:             requestID,
 			UpstreamHeaders:       resp.Header,
 			Usage:                 usage,
@@ -562,6 +575,7 @@ func ReadRawChatConvertedBuffered(
 				if usageAccumulator.Observe(normalizedInfo.usageObj) != nil {
 					usage = usageAccumulator.ForwardUsage()
 				}
+				state = usageAccumulator.State()
 			}
 
 			if normalizedInfo.hasError && !normalizedInfo.hasChoices {
@@ -635,7 +649,9 @@ func ReadRawChatConvertedBuffered(
 		if options.Observe != nil {
 			options.Observe(respBody, "response.completed")
 		}
-		if parsedUsage, ok := wire.ExtractOpenAIUsageFromJSONBytes(respBody); ok {
+		parsedUsage, observed, ok := wire.ReadUsage(respBody)
+		state = observed
+		if ok {
 			usage = parsedUsage
 		}
 		if options.MissingUsage != nil {
@@ -718,6 +734,7 @@ func ReadRawChatConvertedStreaming(
 	}()
 	var modelObserver protocol.ResponseModelObserver
 	var usage wire.ForwardUsage
+	var state protocol.UsageState
 	var usageAccumulator wire.UsageAccumulator
 
 	var refusalDetector *ChatSilentRefusalDetector
@@ -748,6 +765,7 @@ func ReadRawChatConvertedStreaming(
 			resolved = options.ResolvedServiceTier()
 		}
 		return &CompatResponseResult{
+			UsageState:            state,
 			RequestID:             requestID,
 			UpstreamHeaders:       resp.Header,
 			Usage:                 usage,
@@ -1068,6 +1086,7 @@ func ReadRawChatConvertedStreaming(
 			if usageAccumulator.Observe(normalizedInfo.usageObj) != nil {
 				usage = usageAccumulator.ForwardUsage()
 			}
+			state = usageAccumulator.State()
 		}
 
 		if normalizedInfo.hasError && !normalizedInfo.hasChoices {

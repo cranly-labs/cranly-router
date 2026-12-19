@@ -18,10 +18,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -210,9 +210,9 @@ func TestUnifiedTextDispatchUsesSelectedProvider(t *testing.T) {
 			executor := &UnifiedTextExecutor{}
 			switch tt.platform {
 			case "anthropic":
-				executor.Anthropic = NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{Search: searchtools.NewEmulator(unifiedSearchSource{}, nil, nil, nil, nil, nil), Credentials: &provider.MessageCredentialSource{}, Transport: transport, Deferred: &provider.DeferredService{}}, messageforward.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
+				executor.Anthropic = NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{Search: searchtools.NewEmulator(unifiedSearchSource{}, nil, nil, nil, nil, nil), Credentials: &provider.MessageCredentialSource{}, Transport: transport, Deferred: &provider.DeferredService{}}, messages.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
 			case "gemini", "opencode":
-				executor.Gemini = &GeminiExecutor{Runtime: &googleforward.Gemini{Transport: transport, Options: googleforward.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
+				executor.Gemini = &GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
 			case "openai":
 				executor.OpenAI = newResponsesFixture(responsesFixtureInputs{transport: transport})
 			}
@@ -226,7 +226,7 @@ func TestUnifiedTextDispatchUsesSelectedProvider(t *testing.T) {
 				c.Request.Header.Set("User-Agent", "fixture-agent/1")
 				c.Request.Header.Set("Session-Id", "fixture-conversation")
 			}
-			var result *forward.OpenAIResult
+			var result *gatewayexecution.Observation
 			var err error
 			if tt.platform == "openai" {
 				result, err = executor.Exchange(context.Background(), c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(`{"model":"` + tt.model + `","input":"hello"}`)})
@@ -285,7 +285,7 @@ func (unifiedRecordModels) Candidates(model string, _ ...string) []string { retu
 // interpretation subtracting cache counts.
 func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	tier := "priority"
-	native := &forward.MessagesResult{RequestID: "native-usage", Model: "claude-sonnet-4-5", UpstreamModel: "claude-sonnet-4-5", Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}, Stream: true, ClientDisconnect: true, ServiceTier: &tier, Duration: time.Second}
+	native := &gatewayexecution.NativeResult{RequestID: "native-usage", Model: "claude-sonnet-4-5", UpstreamModel: "claude-sonnet-4-5", Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}, Stream: true, ClientDisconnect: true, ServiceTier: &tier, Duration: time.Second}
 	result := NativeTextResult(native, "/v1/messages")
 	require.NotNil(t, result.NativeUsage)
 	require.Equal(t, native.Usage, *result.NativeUsage)
@@ -294,7 +294,7 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, 7, result.NativeUsage.CacheCreation1hTokens)
 	user := &identity.User{ID: 1}
 	input := gatewayadapter.CaptureOpenAI(context.Background(), &gatewayadapter.OpenAICapture{Result: result, APIKey: &apikey.APIKey{ID: 2, User: user}, User: user, Provider: &provider.Record{ID: 3, Platform: "anthropic", Type: "apikey"}})
-	require.True(t, input.Result.NativeUsage)
+	require.Equal(t, completion.InputDisjoint, input.Result.Accounting)
 	require.Equal(t, 5, input.Result.Usage.CacheCreation5mTokens)
 	require.Equal(t, 7, input.Result.Usage.CacheCreation1hTokens)
 	require.Equal(t, "fast", input.Result.Usage.Speed)
@@ -302,7 +302,7 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, 100, input.Result.Usage.InputTokens)
 	logs := &unifiedRecordWriter{}
 	recorder := completion.NewRecorder(completion.Dependencies{Calculator: billing.NewCalculator(nil, billing.CalculatorOptions{}), Funds: unifiedRecordFunds{}, Logs: logs, Effects: unifiedRecordEffects{}, Models: unifiedRecordModels{}}, completion.RecorderOptions{DefaultMultiplier: 1})
-	require.NoError(t, recorder.Record(context.Background(), input, true))
+	require.NoError(t, recorder.Record(context.Background(), input))
 	require.Len(t, logs.rows, 1)
 	row := logs.rows[0]
 	require.Equal(t, 100, row.InputTokens, "统一OpenAI外壳不能扣减原生缓存桶")
@@ -314,8 +314,8 @@ func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	require.Equal(t, "priority", *row.ServiceTier)
 
 	// When interpreted as OpenAI total input, the same value includes cache tokens that billing subtracts.
-	input.Result.NativeUsage = false
-	require.NoError(t, recorder.Record(context.Background(), input, true))
+	input.Result.Accounting = completion.InputInclusive
+	require.NoError(t, recorder.Record(context.Background(), input))
 	require.Len(t, logs.rows, 2)
 	require.Equal(t, 58, logs.rows[1].InputTokens)
 }
@@ -517,10 +517,10 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 				},
 			}
 
-			geminiRuntime := &googleforward.Gemini{
+			geminiRuntime := &generatecontent.Gemini{
 				Attributes: newAuxiliaryFixture(auxiliaryFixtureInputs{}).Requests.Readers.Attributes,
 				Transport:  transport,
-				Options: googleforward.Options{
+				Options: generatecontent.Options{
 					Configured:        true,
 					ResponseReadLimit: 1 << 20,
 				},
@@ -613,7 +613,7 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 				turn2Body = fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"check status"},{"role":"assistant","tool_calls":[{"type":"function","id":%q,"function":{"name":"lookup","arguments":"{\"q\":\"status\"}"}}]},{"role":"tool","tool_call_id":%q,"content":"green"}]}`, model, clientCallID, clientCallID)
 			}
 
-			var res2 *forward.OpenAIResult
+			var res2 *gatewayexecution.Observation
 			switch clientCase.proto {
 			case protocol.ProtocolAnthropicMessages:
 				res2, err = executor.Exchange(ctx2, c2, makeTarget(), TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: []byte(turn2Body), CacheKey: "", MappedModel: model})

@@ -6,13 +6,14 @@ import (
 	"net/http"
 	"slices"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // observation.go copies independent token, timing and output evidence from each result.
 
-func observedAttempt(result *forwardcore.OpenAIResult, err error) upstream.AttemptResult {
+func observedAttempt(result *gatewayexecution.Observation, err error) upstream.AttemptResult {
 	if result == nil {
 		return upstream.AttemptResult{Cancelled: errors.Is(err, context.Canceled)}
 	}
@@ -31,19 +32,18 @@ func observedAttempt(result *forwardcore.OpenAIResult, err error) upstream.Attem
 		SearchCount:      result.SearchCount,
 		Cancelled:        errors.Is(err, context.Canceled),
 	}
-	out.Usage = upstream.TokenUsage{InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens, CacheCreationInputTokens: result.Usage.CacheCreationInputTokens, CacheReadInputTokens: result.Usage.CacheReadInputTokens, ImageOutputTokens: result.Usage.ImageOutputTokens}
-	// Native protocol usage supplies its own cache buckets and speed.
-	// Prefer that complete value over generic OpenAI buckets before
-	// deriving the loop's usage-presence observation.
-	if result.NativeUsage != nil {
-		out.Usage = *result.NativeUsage
-	}
-	out.ImageInputTokens = result.Usage.ImageInputTokens
-	out.HasUsage = out.Usage.HasObservedTokens() || result.ImageCount > 0 || result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil || result.Usage.ImageInputTokens > 0
+	evidence := result.TokenEvidence()
+	out.Usage = evidence.Tokens
+	out.UsageState = evidence.State
+	out.UpstreamResponseModel = result.UpstreamResponseModel
+	out.ImageInputTokens = evidence.Tokens.ImageInputTokens
+	out.ImageCacheReadTokens = evidence.Tokens.ImageCacheReadTokens
+	measured := out.Usage.HasObservedTokens() || result.ImageCount > 0 || result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil
+	out.HasUsage = evidence.State == protocol.UsageValid || measured
 	// Usage-bearing partial results can remain billable after a forwarding
 	// error. Keep that served observation separate from error-free
 	// completion and client HTTP commitment.
-	out.Served = err == nil || out.HasUsage
+	out.Served = err == nil || measured
 	out.Timings = result.Timings.Clone()
 	if result.ServiceTier != nil {
 		out.ServiceTier = *result.ServiceTier

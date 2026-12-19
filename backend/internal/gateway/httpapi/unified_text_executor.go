@@ -12,7 +12,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -86,7 +87,7 @@ type TextExchange struct {
 	CacheKey, ClientModel, MappedModel string
 	Stream                             bool
 	TLS                                []egress.TLSFingerprintRouterMatchResult
-	NativeGemini                       func(context.Context, *gatewayadapter.ExecutionProvider) (*forward.MessagesResult, error)
+	NativeGemini                       func(context.Context, *gatewayadapter.ExecutionProvider) (*gatewayexecution.NativeResult, error)
 }
 
 // EnforceClient installs the supplied execution context and checks
@@ -107,7 +108,7 @@ func (e *TextPreparationError) Unwrap() error { return e.Cause }
 // Exchange owns target preparation, pricing, timing and context restoration.
 // An upstream failure must not leak a provider's endpoint or request changes
 // into the next selection. Counts have a separate, unpriced entry.
-func (e *UnifiedTextExecutor) Exchange(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, in TextExchange) (result *forward.OpenAIResult, failure error) {
+func (e *UnifiedTextExecutor) Exchange(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, in TextExchange) (result *gatewayexecution.Observation, failure error) {
 	if in.Source == protocol.ProtocolGeminiGenerateContent {
 		ctx = requeststate.WithClientProtocol(ctx, in.Source)
 		ctx = requeststate.WithClientModel(ctx, in.ClientModel)
@@ -140,7 +141,7 @@ func (e *UnifiedTextExecutor) Exchange(ctx context.Context, c *gin.Context, targ
 	if in.Source == protocol.ProtocolGeminiGenerateContent && gatewayadapter.IsImageAttempt(ctx, target) && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent {
 		return e.Images.FromGemini(ctx, c, target, in.Body, in.ClientModel, in.Stream)
 	}
-	if !usesOpenAIExecutor(target) {
+	if !compatibleTextTarget(target) {
 		result, failure = e.native(ctx, c, target, in.Body, in.Source)
 	} else {
 		switch in.Source {
@@ -178,7 +179,7 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	ClearActualOpenAIUpstreamEndpoint(c)
 	SetActualUpstreamEndpoint(c, "")
 	SetOpsSelectedProvider(c, target.Record.RoutingSnapshot())
-	target, err := gatewayadapter.ProviderForProtocolAttempt(c.Request.Context(), target)
+	target, err := gatewayadapter.BindTextAttempt(c.Request.Context(), target)
 	if err != nil {
 		return nil, err
 	}
@@ -189,11 +190,20 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	return target, nil
 }
 
-// usesOpenAIExecutor reports whether the OpenAI-compatible executor serves the
-// target's attempt. Compatible platforms use it for every text protocol except
-// a Gemini route, whose request encoding belongs to the Gemini executor.
-func usesOpenAIExecutor(target *gatewayadapter.ExecutionProvider) bool {
-	return target.View().IsOpenAICompatible() && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent
+// compatibleTextTarget selects a wire adapter before consulting platform
+// credentials. Third-party Messages implementations retain their endpoint
+// policy. The fallback is for callers without a protocol plan.
+func compatibleTextTarget(target *gatewayadapter.ExecutionProvider) bool {
+	switch target.Route.Protocol() {
+	case protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolResponsesCompact:
+		return true
+	case protocol.ProtocolAnthropicMessages:
+		return target.Record.Platform != provider.PlatformAnthropic
+	case protocol.ProtocolGeminiGenerateContent, protocol.ProtocolQoderChat:
+		return false
+	default:
+		return target.View().IsOpenAICompatible()
+	}
 }
 
 // native dispatches one native-platform exchange and converts its retained
@@ -208,8 +218,8 @@ func usesOpenAIExecutor(target *gatewayadapter.ExecutionProvider) bool {
 // heartbeats changes -1 to zero and prevents this retry. A successful refresh replaces the target record before
 // retry; failed refresh leaves the first execution error. No provider selection
 // is repeated by this function.
-func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.OpenAIResult, error) {
-	var result *forward.MessagesResult
+func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*gatewayexecution.Observation, error) {
+	var result *gatewayexecution.NativeResult
 	var err error
 	// Clear the previous native endpoint before dispatch so a failed attempt
 	// cannot retain attribution from a different platform or earlier exchange.
@@ -255,7 +265,7 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 // forwardGemini runs one Gemini-encoded exchange for the client source and
 // records the Gemini endpoint before dispatching through ForwardConverted;
 // partial results remain available alongside errors for caller conversion.
-func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
+func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*gatewayexecution.NativeResult, error) {
 	SetActualUpstreamEndpoint(c, EndpointGeminiModels)
 	return e.Gemini.ForwardConverted(ctx, c, target, source, body)
 }
@@ -264,7 +274,7 @@ func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context,
 // the Antigravity GenerateContent endpoint before dispatching through
 // ForwardConverted with the caller's original protocol. The outer request
 // loop handles any provider-switch error returned by this attempt.
-func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
+func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*gatewayexecution.NativeResult, error) {
 	SetActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
 	return e.Antigravity.ForwardConverted(ctx, c, target, source, body)
 }
@@ -286,7 +296,7 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 	target *gatewayadapter.ExecutionProvider,
 	body []byte,
 	source protocol.ProtocolID,
-) (*forward.MessagesResult, error) {
+) (*gatewayexecution.NativeResult, error) {
 	before := HeartbeatAdjustedWrittenSize(c)
 	result, err := forwardQoderAttempt(ctx, c, e.Qoder, &target.Record, body, source, true)
 	// Retry once on the same Qoder provider when credentials can refresh and no
@@ -349,7 +359,7 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 // UpstreamFailoverError carrying classified source and client HTTP metadata.
 // Unrecognized transport failures default to HTTP 502 Bad Gateway under the
 // provider inference scope.
-func buildQoderFailoverError(err error) *forward.UpstreamFailoverError {
+func buildQoderFailoverError(err error) *failover.UpstreamFailoverError {
 	view := gatewayadapter.DescribeQoderError(err)
 	statusCode := http.StatusBadGateway
 	clientStatus := 0
@@ -370,12 +380,12 @@ func buildQoderFailoverError(err error) *forward.UpstreamFailoverError {
 		clientStatus = view.Status
 		clientMessage = view.Message
 	}
-	return &forward.UpstreamFailoverError{
+	return &failover.UpstreamFailoverError{
 		Platform:         provider.PlatformQoder,
 		StatusCode:       statusCode,
 		ResponseBody:     respBody,
-		Stage:            forward.GatewayFailureStageInference,
-		Scope:            forward.GatewayFailureScopeProvider,
+		Stage:            failover.GatewayFailureStageInference,
+		Scope:            failover.GatewayFailureScopeProvider,
 		ClientStatusCode: clientStatus,
 		ClientMessage:    clientMessage,
 	}
@@ -392,7 +402,7 @@ func buildQoderFailoverError(err error) *forward.UpstreamFailoverError {
 // preventing subtraction intended for OpenAI total-input counts from changing
 // native billed input. Callers capture the result before mutating shared
 // metadata or handing work to an asynchronous recorder.
-func NativeTextResult(value *forward.MessagesResult, endpoint string) *forward.OpenAIResult {
+func NativeTextResult(value *gatewayexecution.NativeResult, endpoint string) *gatewayexecution.Observation {
 	if value == nil {
 		return nil
 	}
@@ -400,24 +410,22 @@ func NativeTextResult(value *forward.MessagesResult, endpoint string) *forward.O
 	// their source interpretation for completion while other metadata references
 	// remain shared.
 	usage := value.Usage
-	return &forward.OpenAIResult{
-		RequestID: value.RequestID, UpstreamHeaders: value.UpstreamHeaders,
-		Model: value.Model, UpstreamModel: value.UpstreamModel, UpstreamEndpoint: endpoint,
-		NativeUsage:        &usage,
+	return &gatewayexecution.Observation{
+		RequestID:        value.RequestID,
+		UpstreamHeaders:  value.UpstreamHeaders,
+		ModelIdentity:    gatewayexecution.ModelIdentity{Model: value.Model, UpstreamModel: value.UpstreamModel, UpstreamResponseModel: value.UpstreamResponseModel},
+		UpstreamEndpoint: endpoint,
+		Accounting:       protocol.InputDisjoint, UsageState: value.UsageState, NativeUsage: &usage,
 		Usage:              openaiwire.ForwardUsage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens, CacheReadInputTokens: usage.CacheReadInputTokens, ImageInputTokens: usage.ImageInputTokens, ImageCacheReadTokens: usage.ImageCacheReadTokens, ImageOutputTokens: usage.ImageOutputTokens},
 		Stream:             value.Stream,
 		Duration:           value.Duration,
 		Timings:            value.Timings,
 		ProtocolConversion: value.ProtocolConversion,
 		ClientDisconnect:   value.ClientDisconnect,
-		ReasoningEffort:    value.ReasoningEffort, RequestedReasoningEffort: value.RequestedReasoningEffort,
-		ServiceTier:                 value.ServiceTier,
-		UpstreamResponseServiceTier: value.UpstreamResponseServiceTier,
-		UpstreamResponseModel:       value.UpstreamResponseModel,
-		ImageCount:                  value.ImageCount,
-		ImageFrameCount:             value.ImageFrameCount, ImageSize: value.ImageSize, ImageInputSize: value.ImageInputSize, ImageOutputSize: value.ImageOutputSize,
-		ImageOutputSizes: value.ImageOutputSizes, ImageSizeSource: value.ImageSizeSource, ImageSizeBreakdown: value.ImageSizeBreakdown,
-		SearchCount: value.SearchCount, AudioUsage: value.AudioUsage,
+		ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: value.ReasoningEffort, RequestedReasoningEffort: value.RequestedReasoningEffort, ServiceTier: value.ServiceTier, UpstreamResponseServiceTier: value.UpstreamResponseServiceTier},
+		ImageResult:        gatewayexecution.ImageResult{ImageCount: value.ImageCount, ImageFrameCount: value.ImageFrameCount, ImageSize: value.ImageSize, ImageInputSize: value.ImageInputSize, ImageOutputSize: value.ImageOutputSize, ImageOutputSizes: value.ImageOutputSizes, ImageSizeSource: value.ImageSizeSource, ImageSizeBreakdown: value.ImageSizeBreakdown},
+		ToolResult:         gatewayexecution.ToolResult{SearchCount: value.SearchCount},
+		AudioResult:        gatewayexecution.AudioResult{AudioUsage: value.AudioUsage},
 	}
 }
 
@@ -430,7 +438,7 @@ func NativeTextResult(value *forward.MessagesResult, endpoint string) *forward.O
 // present before asynchronous capture. A completed disconnect drain keeps its
 // upstream completeness evidence; ordinary execution errors can retain partial
 // usage for accounting while leaving throughput unavailable.
-func captureTextPerformance(ctx context.Context, result *forward.OpenAIResult, failure error) {
+func captureTextPerformance(ctx context.Context, result *gatewayexecution.Observation, failure error) {
 	if result == nil {
 		return
 	}
