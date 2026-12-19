@@ -10,10 +10,12 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -252,7 +254,7 @@ func captureTokenEvidence(out *completion.Result, e protocol.UsageEvidence, a *p
 		CacheCreation5mTokens: u.CacheCreation5mTokens, CacheCreation1hTokens: u.CacheCreation1hTokens,
 		ImageInputTokens: u.ImageInputTokens, ImageCacheReadTokens: u.ImageCacheReadTokens, ImageOutputTokens: u.ImageOutputTokens, Speed: u.Speed,
 	}
-	if !out.DeepSeekToolStandalone && a != nil && a.Platform == provider.PlatformDeepseek {
+	if !out.DeepSeekToolStandalone && a != nil && a.Platform == capability.PlatformDeepseek {
 		out.DeepSeekSearchCalls += u.ServerToolUse.Search + u.ServerToolUse.ImageSearch
 		out.DeepSeekFetchCalls += u.ServerToolUse.Fetch
 	}
@@ -289,7 +291,7 @@ func completionUserSummary(u *identity.User) *billing.UserSummary {
 		DeletedAt:                  u.DeletedAt,
 	}
 	if u.BalanceNotifyExtraEmails != nil {
-		out.BalanceNotifyExtraEmails = make([]billing.NotifyEmailSummary, len(u.BalanceNotifyExtraEmails))
+		out.BalanceNotifyExtraEmails = make([]contact.Entry, len(u.BalanceNotifyExtraEmails))
 		copy(out.BalanceNotifyExtraEmails, u.BalanceNotifyExtraEmails)
 	}
 	return out
@@ -328,7 +330,7 @@ func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRe
 }
 
 // completionImageUsage captures scalar evidence before the forwarding result is reused.
-func completionImageUsage(v *gatewayexecution.Observation) *billing.ImageUsage {
+func completionImageUsage(v *gatewayexecution.Observation) *pricing.ImageUsage {
 	if v.ImageOperation == "" || v.ImageCount <= 0 {
 		return nil
 	}

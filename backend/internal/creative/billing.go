@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // billing.go builds and submits creative reservation, capture, and release
@@ -68,7 +69,7 @@ type FundingStore interface {
 // ImageBaseCostInput supplies all pricing dimensions needed to calculate the
 // unmultiplied base USD charge for an image-priced run.
 type ImageBaseCostInput struct {
-	ImageUsage          *billing.ImageUsage // optional frozen quality table and per-input fee
+	ImageUsage          *pricing.ImageUsage // optional frozen quality table and per-input fee
 	BaseUnitPrice       float64             // creation-time USD per image or animation frame
 	OutputCount         int                 // requested (hold) or succeeded (settlement) image count
 	RequestedFrameCount int                 // requested animation frame count; zero for static runs
@@ -84,7 +85,7 @@ type ImageBaseCostResult struct {
 	BaseAmountUSD float64             // total unmultiplied USD including input fees
 	UnitPrice     float64             // effective USD per billed output or frame unit
 	Units         int                 // billed output or animation frame count
-	ImageUsage    *billing.ImageUsage // shallow copy of ImageUsage with observed quality applied
+	ImageUsage    *pricing.ImageUsage // shallow copy of ImageUsage with observed quality applied
 	RateChanged   bool                // true when quality or auto-size changed the unit price
 }
 
@@ -114,7 +115,7 @@ type Funding struct {
 func ComputeImageBaseAmountUSD(in ImageBaseCostInput) ImageBaseCostResult {
 	baseUnit := math.Max(in.BaseUnitPrice, 0)
 	unit := baseUnit
-	var image *billing.ImageUsage
+	var image *pricing.ImageUsage
 	hasQualityRates := false
 	if in.ImageUsage != nil {
 		copied := *in.ImageUsage
@@ -224,7 +225,7 @@ func BuildHoldCommand(run *CreativeRun, requestID string, actualBaseAmount float
 	}
 	var baseAmount float64
 	switch NormalizeCreativePricingMode(run.PricingMode) {
-	case CreativePricingModeToken, CreativePricingModePerRequest:
+	case string(pricing.BillingModeToken), string(pricing.BillingModePerRequest):
 		// Token and per-request snapshots store the run's full unmultiplied base
 		// hold in BaseUnitPrice, independent of output or GIF frame counts.
 		baseAmount = math.Max(run.BaseUnitPrice, 0)
@@ -296,7 +297,7 @@ func (funding Funding) Reserve(ctx context.Context, run *CreativeRun) error {
 	result, err := funding.Store.Reserve(ctx, cmd)
 	if err != nil {
 		if errors.Is(err, billing.ErrTaskInsufficientBalance) {
-			return ErrCreativeInsufficientBalance
+			return billing.ErrTaskInsufficientBalance
 		}
 		if errors.Is(err, billing.ErrAPIKeyQuotaExhausted) || errors.Is(err, billing.ErrAPIKeyRateLimit5hExceeded) || errors.Is(err, billing.ErrAPIKeyRateLimit1dExceeded) ||
 			errors.Is(err, billing.ErrAPIKeyRateLimit7dExceeded) || errors.Is(err, billing.ErrTeamMemberDailyExceeded) || errors.Is(err, billing.ErrTeamMemberWeeklyExceeded) ||
@@ -338,7 +339,7 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 	var actualBase float64
 	allowOverage := false
 	switch NormalizeCreativePricingMode(run.PricingMode) {
-	case CreativePricingModeToken:
+	case string(pricing.BillingModeToken):
 		if successCount > 0 {
 			if run.ActualBaseAmountUSD != nil {
 				actualBase = math.Max(*run.ActualBaseAmountUSD, 0)
@@ -347,7 +348,7 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 			}
 			allowOverage = actualBase > 0
 		}
-	case CreativePricingModePerRequest:
+	case string(pricing.BillingModePerRequest):
 		if successCount > 0 {
 			actualBase = math.Max(run.BaseUnitPrice, 0)
 		}

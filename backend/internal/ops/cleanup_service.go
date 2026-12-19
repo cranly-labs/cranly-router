@@ -14,6 +14,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // cleanup_service.go schedules retention cleanup and coordinates cron
@@ -430,9 +432,9 @@ func (s *OpsCleanupService) computeEffectiveLocked(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	raw, err := s.settingRepo.GetValue(ctx, SettingKeyOpsAdvancedSettings)
+	raw, err := s.settingRepo.GetValue(ctx, settings.SettingKeyOpsAdvancedSettings)
 	if err != nil {
-		if !errors.Is(err, ErrSettingNotFound) {
+		if !errors.Is(err, settings.ErrSettingNotFound) {
 			reportOptions(s.cfg,
 				"[OpsCleanup] read advanced settings failed, using cfg: %v", err)
 		}
@@ -469,7 +471,7 @@ func (s *OpsCleanupService) computeEffectiveLocked(ctx context.Context) {
 	// positive parsed override. A zero runtime value leaves deployment system-log
 	// retention unchanged, unlike advanced zero-day clearing.
 	runtimeRaw, runtimeErr := s.settingRepo.GetValue(ctx, SettingKeyOpsRuntimeLogConfig)
-	if runtimeErr != nil && !errors.Is(runtimeErr, ErrSettingNotFound) {
+	if runtimeErr != nil && !errors.Is(runtimeErr, settings.ErrSettingNotFound) {
 		reportOptions(s.cfg,
 			"[OpsCleanup] read runtime log config failed, using cfg: %v", runtimeErr)
 	} else if strings.TrimSpace(runtimeRaw) != "" {
@@ -672,7 +674,7 @@ func (s *OpsCleanupService) recordHeartbeatSuccess(runAt time.Time, duration tim
 	// text to a UTF-8-safe 2048-byte prefix; heartbeat work uses its independent
 	// cleanup budget.
 	durMs := duration.Milliseconds()
-	result := truncateString(counts.String(), 2048)
+	result := logredact.TruncateUTF8(counts.String(), 2048)
 	ctx, cancel := context.WithTimeout(context.Background(), opsCleanupHeartbeatTimeout)
 	defer cancel()
 	// Suppress heartbeat write failure because target work or lock refusal already
@@ -700,7 +702,7 @@ func (s *OpsCleanupService) recordHeartbeatError(runAt time.Time, duration time.
 	// text to a UTF-8-safe 2048-byte prefix; heartbeat work uses its independent
 	// cleanup budget.
 	durMs := duration.Milliseconds()
-	msg := truncateString(err.Error(), 2048)
+	msg := logredact.TruncateUTF8(err.Error(), 2048)
 	ctx, cancel := context.WithTimeout(context.Background(), opsCleanupHeartbeatTimeout)
 	defer cancel()
 	// Suppress heartbeat write failure because target work or lock refusal already

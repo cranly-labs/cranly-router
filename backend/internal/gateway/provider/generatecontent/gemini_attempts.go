@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -51,11 +51,6 @@ import (
 // values.
 const (
 	geminiAppliedTempPolicyHeader = "X-TokenRouter-Internal-Temp-Policy-Applied" // applied temporary-policy marker
-
-	// Missing functionCall thought signatures receive this sentinel through
-	// protocol/gemini so native tool history uses the compatibility marker.
-	// Protocol reference: https://ai.google.dev/gemini-api/docs/thought-signatures
-	geminiDummyThoughtSignature = gemini.DummyThoughtSignature
 
 	geminiCustomCodeSkippedClientMessage = "Upstream gateway error" // custom-code miss client message
 )
@@ -98,13 +93,13 @@ func (s *Gemini) readUpstreamErrorBody(resp *http.Response) []byte {
 // errors.
 func (s *Gemini) validateUpstreamBaseURL(raw string) (string, error) {
 	if s.Options.Configured && !s.Options.URLAllowlistEnabled {
-		normalized, err := egress.ValidateURLFormat(raw, s.Options.AllowInsecureHTTP)
+		normalized, err := urlpolicy.ValidateURLFormat(raw, s.Options.AllowInsecureHTTP)
 		if err != nil {
 			return "", fmt.Errorf("invalid base_url: %w", err)
 		}
 		return normalized, nil
 	}
-	normalized, err := egress.ValidateHTTPSURL(raw, egress.ValidationOptions{
+	normalized, err := urlpolicy.ValidateHTTPSURL(raw, urlpolicy.ValidationOptions{
 		AllowedHosts: s.Options.AllowedHosts,
 
 		RequireAllowlist: true,
@@ -261,7 +256,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 					return &gatewayexecution.NativeResult{
 						RequestID:       requestID,
 						UpstreamHeaders: resp.Header,
-						Usage:           upstream.TokenUsage{},
+						Usage:           protocolcore.TokenUsage{},
 						Model:           originalModel,
 						UpstreamModel:   mappedModel,
 						Stream:          false,
@@ -327,7 +322,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	}
 	if result.EstimatedTokenCount != nil {
 		return &gatewayexecution.NativeResult{
-			Usage:         upstream.TokenUsage{},
+			Usage:         protocolcore.TokenUsage{},
 			Model:         originalModel,
 			UpstreamModel: mappedModel,
 			Stream:        false,
@@ -554,7 +549,7 @@ func (s *Gemini) applyGeminiUpstreamErrorPolicy(
 // signature compatibility to protocol/gemini. It supplies the configured
 // sentinel while protocol/gemini owns JSON parsing and byte-slice fallback.
 func ensureGeminiFunctionCallThoughtSignatures(body []byte) []byte {
-	return gemini.NativeEnsureGeminiFunctionCallThoughtSignatures(geminiDummyThoughtSignature, body)
+	return gemini.NativeEnsureGeminiFunctionCallThoughtSignatures(protocolcore.DummyThoughtSignature, body)
 }
 
 // observeHealth delegates default Gemini error observation using the selected

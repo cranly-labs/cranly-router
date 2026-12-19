@@ -36,11 +36,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -53,6 +54,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -133,7 +135,7 @@ type handlerInMemoryLogSink struct {
 	// events retains copied event structs and outer Fields maps. Values
 	// within those maps remain shared, requiring stable caller input during
 	// later log assertions.
-	events []*logging.LogEvent
+	events []*logevent.LogEvent
 }
 
 // countHTTPContract records count route, funding and failover behavior around
@@ -317,8 +319,8 @@ type modelsBackendStub struct {
 // modelsCatalogStub counts configured fallback reads and rejects unexpected
 // embedded catalog operations.
 type modelsCatalogStub struct {
-	ModelsCatalog     // unconfigured fixture catalog operations
-	fallbacks     int // counted configured fallback reads
+	modeldisplay.Catalog     // unconfigured fixture catalog operations
+	fallbacks            int // counted configured fallback reads
 }
 
 // openAIStream403ProviderRepo counts persistent health marking during fixture
@@ -756,7 +758,7 @@ func stripKeepaliveComments(body string) string {
 // list, not arbitrary objects stored in copied any values. This distinction
 // lets log checks use concurrent emission without claiming a deep snapshot of
 // every field.
-func (s *handlerInMemoryLogSink) WriteLogEvent(event *logging.LogEvent) {
+func (s *handlerInMemoryLogSink) WriteLogEvent(event *logevent.LogEvent) {
 	if event == nil {
 		return
 	}
@@ -1572,16 +1574,16 @@ func (p *modelsBackendStub) CapacityLimited(*gin.Context, error) { p.observation
 func (p *modelsBackendStub) SafeModelSegment(m string) bool { return m != "bad/model" }
 
 // GeminiList counts fallback use and returns the fixed fixture fallback model.
-func (p *modelsCatalogStub) GeminiList(bool) GeminiModelsList {
+func (p *modelsCatalogStub) GeminiList(bool) modeldisplay.GeminiModelsList {
 	p.fallbacks++
-	return GeminiModelsList{Models: []GeminiModel{{Name: "models/fallback"}}}
+	return modeldisplay.GeminiModelsList{Models: []modeldisplay.GeminiModel{{Name: "models/fallback"}}}
 }
 
 // GeminiModel counts fallback use and prefixes the supplied fixture name with
 // models/.
-func (p *modelsCatalogStub) GeminiModel(name string, _ bool) GeminiModel {
+func (p *modelsCatalogStub) GeminiModel(name string, _ bool) modeldisplay.GeminiModel {
 	p.fallbacks++
-	return GeminiModel{Name: "models/" + name}
+	return modeldisplay.GeminiModel{Name: "models/" + name}
 }
 
 // HasGeminiFallback recognizes the fixed known fixture model as fallback
@@ -1630,7 +1632,7 @@ func newAuxiliaryFixture(v auxiliaryFixtureInputs) *OpenAIAuxiliary {
 	turns := &CodexTurnStateHeaders{Origins: gatewaysession.NewCodexTurnOrigins(time.Now), TTL: func() time.Duration { return time.Hour }}
 	readers := gatewaytestkit.RuntimeReaders(&fakeSettingRepo{})
 	readers.Attributes = &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}}
-	requests := &OpenAIRequests{Readers: readers, Options: OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: v.allowHTTP}}, Providers: v.store, Identity: identity, Credentials: credentials, Transport: v.transport, Profiles: v.profiles, Turns: turns, ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: gateway.DefaultOpenAICodexUserAgent, Profiles: v.profiles}, Failure: &UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}}}
+	requests := &OpenAIRequests{Readers: readers, Options: OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: v.allowHTTP}}, Providers: v.store, Identity: identity, Credentials: credentials, Transport: v.transport, Profiles: v.profiles, Turns: turns, ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Profiles: v.profiles}, Failure: &UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}}}
 	grok := &provideradapter.GrokHealth{Store: v.store, Health: v.observer, Runtime: blocks, ModelTransient: models, NormalizeModel: func(value *providercore.Record, model string) string {
 		return (gatewayprovider.ModelPolicy{Record: value}).NormalizeOpenAI(model)
 	}}
@@ -3279,7 +3281,7 @@ func (p *geminiPrefaceBackend) Execute(ctx context.Context, in execution.Request
 // textPricingFixture constructs offline pricing for one model with optional
 // group cards. The fixed gpt-5.6-luna token rates feed the shared resolver,
 // allowing fixture billing decisions to run without live catalog reads.
-func textPricingFixture(t *testing.T, cards ...routing.ModelPricingEntry) *admission.ModelPricing {
+func textPricingFixture(t *testing.T, cards ...pricing.ModelPricingEntry) *admission.ModelPricing {
 	t.Helper()
 	calculator := testkit.Calculator(nil, map[string]*pricing.ModelPricing{
 		"gpt-5.6-luna": {InputPricePerToken: 2e-7, OutputPricePerToken: 1.2e-6},

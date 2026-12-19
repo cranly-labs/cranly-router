@@ -166,7 +166,7 @@ func TestGoogleAPIKeyAuthRejectsOversizedCredentialsBeforeLookup(t *testing.T) {
 	var calls atomic.Int32
 	repo := fakeAPIKeyRepo{getByKey: func(context.Context, string) (*apikey.APIKey, error) {
 		calls.Add(1)
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billingcore.ErrAPIKeyNotFound
 	}}
 	cfg := &config.Config{}
 	svc := testkit.NewService(repo, nil, nil, nil, nil, nil, cfg)
@@ -231,7 +231,7 @@ func TestGoogleAPIKeyAuthCompositeModelListStillChecksQuota(t *testing.T) {
 	}
 	repo := fakeAPIKeyRepo{getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		clone := *apiKey
 		return &clone, nil
@@ -271,7 +271,7 @@ func TestAPIKeyAuthWithSubscriptionGoogle_UsageKeepsUnavailablePreferredSubscrip
 		GroupID:                 &group.ID,
 		Group:                   group,
 		User:                    user,
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billingcore.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}
 	subscription := &billingcore.UserSubscription{
@@ -286,7 +286,7 @@ func TestAPIKeyAuthWithSubscriptionGoogle_UsageKeepsUnavailablePreferredSubscrip
 	apiKeyService := testkit.NewService(fakeAPIKeyRepo{
 		getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -416,7 +416,7 @@ func TestApiKeyAuthWithSubscriptionGoogleSetsGroupContext(t *testing.T) {
 		fakeAPIKeyRepo{
 			getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 				if key != apiKey.Key {
-					return nil, apikey.ErrAPIKeyNotFound
+					return nil, billingcore.ErrAPIKeyNotFound
 				}
 				clone := *apiKey
 				return &clone, nil
@@ -492,7 +492,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_InvalidKey(t *testing.T) {
 	r := gin.New()
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		},
 	})
 	var rejectReason IngressRejectReason
@@ -563,7 +563,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_MarksUnavailableGroupBusinessLimited(t
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -919,7 +919,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchesLastUsedOnSuccess(t *testing.T)
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -971,7 +971,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchFailureDoesNotBlock(t *testing.T)
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -1022,7 +1022,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchesLastUsedInStandardMode(t *testi
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -1077,7 +1077,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_ExhaustedSubscriptionFallsBackToBalanc
 	apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -1136,7 +1136,7 @@ func TestTeamAPIKeyErrorsHaveStableGatewayStatus(t *testing.T) {
 	}{
 		{name: "feature_disabled", err: team.ErrTeamFeatureDisabled, wantStatus: http.StatusForbidden, wantCode: "TEAM_FEATURE_DISABLED"},
 		{name: "team_suspended", err: team.ErrTeamSuspended, wantStatus: http.StatusForbidden, wantCode: "TEAM_SUSPENDED"},
-		{name: "membership_missing", err: team.ErrTeamMembershipRequired, wantStatus: http.StatusForbidden, wantCode: "TEAM_MEMBERSHIP_REQUIRED"},
+		{name: "membership_missing", err: billingcore.ErrTeamMembershipRequired, wantStatus: http.StatusForbidden, wantCode: "TEAM_MEMBERSHIP_REQUIRED"},
 		{name: "actor_inactive", err: apikey.ErrTeamActorInactive, wantStatus: http.StatusForbidden, wantCode: "TEAM_ACTOR_INACTIVE"},
 		{name: "owner_inactive", err: apikey.ErrTeamBillingOwnerInactive, wantStatus: http.StatusForbidden, wantCode: "TEAM_BILLING_OWNER_INACTIVE"},
 		{name: "daily_limit", err: billingcore.ErrTeamMemberDailyExceeded, wantStatus: http.StatusTooManyRequests, wantCode: "TEAM_MEMBER_DAILY_LIMIT_EXCEEDED"},
@@ -1148,11 +1148,11 @@ func TestTeamAPIKeyErrorsHaveStableGatewayStatus(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(recorder)
-			require.True(t, abortTeamAPIKeyError(ctx, test.err))
+			require.True(t, keyhttp.AbortTeamError(ctx, test.err))
 			require.Equal(t, test.wantStatus, recorder.Code)
 			require.Contains(t, recorder.Body.String(), test.wantCode)
 
-			googleStatus, _, ok := googleTeamAPIKeyError(test.err)
+			googleStatus, _, ok := keyhttp.GoogleTeamError(test.err)
 			require.True(t, ok)
 			require.Equal(t, test.wantStatus, googleStatus)
 		})
@@ -1175,11 +1175,11 @@ func TestTeamMemberLimitsSkipNonConsumingRequests(t *testing.T) {
 		{method: http.MethodPost, path: "/v1/messages/count_tokens"},
 	}
 	for _, test := range tests {
-		require.True(t, isAPIKeyNonConsumingRequest(test.method, test.path), "%s %s", test.method, test.path)
+		require.True(t, gatewayhttp.IsAPIKeyNonConsumingRequest(test.method, test.path), "%s %s", test.method, test.path)
 	}
-	require.False(t, isAPIKeyNonConsumingRequest(http.MethodGet, "/v1/sub2api/billing"))
-	require.False(t, isAPIKeyNonConsumingRequest(http.MethodPost, "/v1/messages"))
-	require.False(t, isAPIKeyNonConsumingRequest(http.MethodPost, "/v1/images/batches"))
+	require.False(t, gatewayhttp.IsAPIKeyNonConsumingRequest(http.MethodGet, "/v1/sub2api/billing"))
+	require.False(t, gatewayhttp.IsAPIKeyNonConsumingRequest(http.MethodPost, "/v1/messages"))
+	require.False(t, gatewayhttp.IsAPIKeyNonConsumingRequest(http.MethodPost, "/v1/images/batches"))
 }
 
 // TestAPIKeyAuthRejectsOversizedCredentialsBeforeLookup exceeds key and
@@ -1189,7 +1189,7 @@ func TestAPIKeyAuthRejectsOversizedCredentialsBeforeLookup(t *testing.T) {
 	var calls atomic.Int32
 	repo := &stubApiKeyRepo{getByKey: func(context.Context, string) (*apikey.APIKey, error) {
 		calls.Add(1)
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billingcore.ErrAPIKeyNotFound
 	}}
 	cfg := &config.Config{}
 	svc := testkit.NewService(repo, nil, nil, nil, nil, nil, cfg)
@@ -1245,7 +1245,7 @@ func TestAPIKeyAuthEnforcesQuotaAndCredentials(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -1486,7 +1486,7 @@ func TestAPIKeyAuthPreferredSubscriptionRejectsPlanRestrictedGroup(t *testing.T)
 		GroupID:                 &group.ID,
 		Group:                   group,
 		User:                    user,
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billingcore.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}
 	subscription := &billingcore.UserSubscription{
@@ -1496,7 +1496,7 @@ func TestAPIKeyAuthPreferredSubscriptionRejectsPlanRestrictedGroup(t *testing.T)
 	}
 	repo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		copyKey := *apiKey
 		return &copyKey, nil
@@ -1520,7 +1520,7 @@ func TestAPIKeyAuthPreferredSubscriptionRejectsPlanRestrictedGroup(t *testing.T)
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusForbidden, w.Code)
-	requireAPIKeyAuthError(t, w, "PREFERRED_SUBSCRIPTION_GROUP_NOT_ALLOWED", apikey.ErrPreferredSubscriptionGroup.Error())
+	requireAPIKeyAuthError(t, w, "PREFERRED_SUBSCRIPTION_GROUP_NOT_ALLOWED", billingcore.ErrPreferredSubscriptionGroup.Error())
 }
 
 // TestAPIKeyAuthPreferredSubscriptionDoesNotFallBackAfterQuotaExhaustion
@@ -1541,7 +1541,7 @@ func TestAPIKeyAuthPreferredSubscriptionDoesNotFallBackAfterQuotaExhaustion(t *t
 		GroupID:                 &group.ID,
 		Group:                   group,
 		User:                    user,
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billingcore.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}
 	subscription := &billingcore.UserSubscription{
@@ -1552,7 +1552,7 @@ func TestAPIKeyAuthPreferredSubscriptionDoesNotFallBackAfterQuotaExhaustion(t *t
 	}
 	repo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		copyKey := *apiKey
 		return &copyKey, nil
@@ -1595,7 +1595,7 @@ func TestAPIKeyAuthUsageKeepsPreferredSubscriptionSource(t *testing.T) {
 		GroupID:                 &group.ID,
 		Group:                   group,
 		User:                    user,
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billingcore.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}
 	subscription := &billingcore.UserSubscription{
@@ -1605,7 +1605,7 @@ func TestAPIKeyAuthUsageKeepsPreferredSubscriptionSource(t *testing.T) {
 	}
 	apiKeyRepo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		copyKey := *apiKey
 		return &copyKey, nil
@@ -1673,7 +1673,7 @@ func TestAPIKeyAuthAntigravityUsageKeepsUnavailablePreferredSubscription(t *test
 		GroupID:                 &group.ID,
 		Group:                   group,
 		User:                    user,
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billingcore.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}
 	subscription := &billingcore.UserSubscription{
@@ -1683,7 +1683,7 @@ func TestAPIKeyAuthAntigravityUsageKeepsUnavailablePreferredSubscription(t *test
 	}
 	apiKeyRepo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		copyKey := *apiKey
 		return &copyKey, nil
@@ -1733,7 +1733,7 @@ func TestAPIKeyAuthRejectsUnboundGroupBeforeSubscriptionSelection(t *testing.T) 
 		Key:                     "preferred-plan-without-bound-group",
 		Status:                  apikey.StatusAPIKeyActive,
 		User:                    user,
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billingcore.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}
 	subscription := &billingcore.UserSubscription{
@@ -1743,7 +1743,7 @@ func TestAPIKeyAuthRejectsUnboundGroupBeforeSubscriptionSelection(t *testing.T) 
 	}
 	apiKeyRepo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		copyKey := *apiKey
 		return &copyKey, nil
@@ -1802,7 +1802,7 @@ func TestAPIKeyAuthSetsGroupContext(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -1872,7 +1872,7 @@ func TestAPIKeyAuthRejectsExclusiveGroupWhenUserNoLongerAllowed(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -1924,7 +1924,7 @@ func TestAPIKeyAuthOverwritesInvalidContextGroup(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2044,7 +2044,7 @@ func TestAPIKeyAuthRejectsUnavailableGroup(t *testing.T) {
 			apiKeyRepo := &stubApiKeyRepo{
 				getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 					if key != apiKey.Key {
-						return nil, apikey.ErrAPIKeyNotFound
+						return nil, billingcore.ErrAPIKeyNotFound
 					}
 					clone := *apiKey
 					return &clone, nil
@@ -2123,7 +2123,7 @@ func TestAPIKeyAuthRejectsUserDisabledPublicGroup(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2196,7 +2196,7 @@ func TestAPIKeyAuthMarksOnlyExpectedIngressRejections(t *testing.T) {
 			name:       "invalid key",
 			path:       "/t",
 			key:        "invalid",
-			repoErr:    apikey.ErrAPIKeyNotFound,
+			repoErr:    billingcore.ErrAPIKeyNotFound,
 			wantStatus: http.StatusUnauthorized,
 			wantCode:   "INVALID_API_KEY",
 			wantReason: IngressRejectInvalidAPIKey,
@@ -2286,7 +2286,7 @@ func TestAPIKeyAuthSetsOpsFallbackKeyOnEarlyAbort(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2357,7 +2357,7 @@ func TestAPIKeyAuthGoogleSetsOpsFallbackKeyOnEarlyAbort(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2423,7 +2423,7 @@ func TestAPIKeyAuthGoogleRejectsExclusiveGroupWhenUserNoLongerAllowed(t *testing
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2540,7 +2540,7 @@ func TestAPIKeyAuthUsesExplicitUnavailableFallback(t *testing.T) {
 			apiKeyRepo := &stubApiKeyRepo{
 				getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 					if key != apiKey.Key {
-						return nil, apikey.ErrAPIKeyNotFound
+						return nil, billingcore.ErrAPIKeyNotFound
 					}
 					clone := *apiKey
 					return &clone, nil
@@ -2620,7 +2620,7 @@ func TestAPIKeyAuthRejectsDisabledGroupWhenFallbackDisabled(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2673,7 +2673,7 @@ func TestAPIKeyAuthIPRestrictionUsesTrustedPathWhenSwitchDisabled(t *testing.T) 
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2738,7 +2738,7 @@ func TestAPIKeyAuthIPRestrictionIncludesClientIPForBlacklistDenial(t *testing.T)
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2789,7 +2789,7 @@ func TestAPIKeyAuthIPRestrictionUsesConfiguredTrustedProxy(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2842,7 +2842,7 @@ func TestAPIKeyAuthIPRestrictionUsesForwardedClientIPInDenialWhenTrusted(t *test
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2898,7 +2898,7 @@ func TestAPIKeyAuthTouchesLastUsedOnSuccess(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2949,7 +2949,7 @@ func TestAPIKeyAuthTouchLastUsedFailureDoesNotBlock(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -2998,7 +2998,7 @@ func TestAPIKeyAuthTouchesLastUsedInStandardMode(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			return &clone, nil
@@ -3108,7 +3108,7 @@ func TestAPIKeyAuthAllowsBalanceBelowMinimumReserve(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			userClone := *user
@@ -3155,7 +3155,7 @@ func TestAPIKeyAuthRejectsExhaustedBalance(t *testing.T) {
 	apiKeyRepo := &stubApiKeyRepo{
 		getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 			if key != apiKey.Key {
-				return nil, apikey.ErrAPIKeyNotFound
+				return nil, billingcore.ErrAPIKeyNotFound
 			}
 			clone := *apiKey
 			userClone := *user
@@ -3190,7 +3190,7 @@ func TestAPIKeyAuthOpenAIQuotaErrorFormat(t *testing.T) {
 	}
 	apiKeyRepo := &stubApiKeyRepo{getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		clone := *apiKey
 		userClone := *user
@@ -3234,7 +3234,7 @@ func TestAPIKeyAuthQuotaErrorKeepsLegacyFormatOutsideResponses(t *testing.T) {
 	}
 	apiKeyRepo := &stubApiKeyRepo{getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		clone := *apiKey
 		userClone := *user
@@ -3264,7 +3264,7 @@ func TestAPIKeyAuthAllowsUsageReadsAfterQuotaExhaustion(t *testing.T) {
 	}
 	apiKeyRepo := &stubApiKeyRepo{getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		clone := *apiKey
 		userClone := *user
@@ -3303,7 +3303,7 @@ func TestAPIKeyAuthCompositeModelListStillChecksQuota(t *testing.T) {
 	}
 	repo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*apikey.APIKey, error) {
 		if key != apiKey.Key {
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 		clone := *apiKey
 		return &clone, nil
@@ -3328,7 +3328,7 @@ func TestAPIKeyAuthInvalidAbuseReturns429BeforeRepository(t *testing.T) {
 	repoCalls := 0
 	repo := &stubApiKeyRepo{getByKey: func(context.Context, string) (*apikey.APIKey, error) {
 		repoCalls++
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billingcore.ErrAPIKeyNotFound
 	}}
 	cfg := invalidAuthAbuseTestConfig(3)
 	svc := testkit.NewService(repo, nil, nil, nil, nil, nil, cfg)
@@ -3367,7 +3367,7 @@ func TestGoogleAPIKeyAuthInvalidAbuseReturnsProtocol429(t *testing.T) {
 	repoCalls := 0
 	repo := fakeAPIKeyRepo{getByKey: func(context.Context, string) (*apikey.APIKey, error) {
 		repoCalls++
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billingcore.ErrAPIKeyNotFound
 	}}
 	cfg := invalidAuthAbuseTestConfig(2)
 	svc := testkit.NewService(repo, nil, nil, nil, nil, nil, cfg)
@@ -3410,7 +3410,7 @@ func TestInvalidAuthAbuseDoesNotCountValidOrOperationalFailures(t *testing.T) {
 		case "db-error":
 			return nil, errors.New("database unavailable")
 		default:
-			return nil, apikey.ErrAPIKeyNotFound
+			return nil, billingcore.ErrAPIKeyNotFound
 		}
 	}}
 	cfg := invalidAuthAbuseTestConfig(10)
@@ -3451,12 +3451,6 @@ func APIKeyAuthGoogle(apiKeyService *apikey.APIKeyService, cfg *config.Config) g
 func APIKeyAuthWithSubscriptionGoogle(apiKeyService *apikey.APIKeyService, subscriptionService *billingcore.SubscriptionService, cfg *config.Config) gin.HandlerFunc {
 	return newGatewayAuthorization(apiKeyService, subscriptionService, cfg, true)
 }
-
-// googleTeamAPIKeyError delegates team-error mapping to the Google
-// authentication adapter. The success flag identifies a recognized team error;
-// callers inspect that flag before using the returned status and public
-// message.
-func googleTeamAPIKeyError(err error) (int, string, bool) { return keyhttp.GoogleTeamError(err) }
 
 // FilterByGroup returns the supplied subscription slice for every group ID. Its
 // backing records remain shared, and this fixture performs no group filtering;
@@ -4280,20 +4274,6 @@ func bindAuthTestGroup(key *apikey.APIKey) *apikey.APIKey {
 	key.Group = group
 	return key
 }
-
-// isAPIKeyNonConsumingRequest delegates the supplied method and path's
-// non-consuming classification to gateway HTTP rules. Callers use the result
-// for member-budget checks, while other key quota and funding rules retain
-// their own admission scope.
-func isAPIKeyNonConsumingRequest(method, path string) bool {
-	return gatewayhttp.IsAPIKeyNonConsumingRequest(method, path)
-}
-
-// abortTeamAPIKeyError delegates team-error response handling to the
-// authentication adapter and reports whether it handled err. Recognized errors
-// write and abort; callers continue their own error handling when the flag is
-// false.
-func abortTeamAPIKeyError(c *gin.Context, err error) bool { return keyhttp.AbortTeamError(c, err) }
 
 // RequireGroupAssignment adapts legacy fixture key context to the gateway group
 // guard. Loaded ordinary keys require GroupID; a composite no-group marker
