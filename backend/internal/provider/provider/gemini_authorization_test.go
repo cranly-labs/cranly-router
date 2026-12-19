@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	geminicli "github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
@@ -418,7 +419,15 @@ func TestGeminiOAuthService_RefreshToken_Success(t *testing.T) {
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
-	info, err := svc.RefreshToken(context.Background(), "code_assist", "old-refresh", "")
+	info, err := svc.RefreshProviderToken(context.Background(), &providercore.Record{
+		Platform: providercore.PlatformGemini,
+		Type:     providercore.ProviderTypeOAuth,
+		Credentials: map[string]any{
+			"oauth_type":    "code_assist",
+			"refresh_token": "old-refresh",
+			"project_id":    "fixture-project",
+		},
+	})
 	if err != nil {
 		t.Fatalf("RefreshToken 返回错误: %v", err)
 	}
@@ -449,7 +458,15 @@ func TestGeminiOAuthService_RefreshToken_NonRetryableError(t *testing.T) {
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
-	_, err := svc.RefreshToken(context.Background(), "code_assist", "revoked-token", "")
+	_, err := svc.RefreshProviderToken(context.Background(), &providercore.Record{
+		Platform: providercore.PlatformGemini,
+		Type:     providercore.ProviderTypeOAuth,
+		Credentials: map[string]any{
+			"oauth_type":    "code_assist",
+			"refresh_token": "revoked-token",
+			"project_id":    "fixture-project",
+		},
+	})
 	if err == nil {
 		t.Fatal("RefreshToken 应返回错误（不可重试的 invalid_grant）")
 	}
@@ -485,7 +502,15 @@ func TestGeminiOAuthService_RefreshToken_RetryableError(t *testing.T) {
 	svc.Start()
 	defer stopGeminiAuthorization(t, svc)
 
-	info, err := svc.RefreshToken(context.Background(), "code_assist", "rt", "")
+	info, err := svc.RefreshProviderToken(context.Background(), &providercore.Record{
+		Platform: providercore.PlatformGemini,
+		Type:     providercore.ProviderTypeOAuth,
+		Credentials: map[string]any{
+			"oauth_type":    "code_assist",
+			"refresh_token": "rt",
+			"project_id":    "fixture-project",
+		},
+	})
 	if err != nil {
 		t.Fatalf("RefreshToken 应在重试后成功: %v", err)
 	}
@@ -757,7 +782,7 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_AutoDete
 		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error) {
 			return &geminicli.LoadCodeAssistResponse{
 				CloudAICompanionProject: "auto-project-123",
-				CurrentTier:             &geminicli.TierInfo{ID: "STANDARD"},
+				CurrentTier:             &protocolgemini.TierInfo{ID: "STANDARD"},
 			}, nil
 		},
 	}
@@ -817,7 +842,7 @@ func TestGeminiOAuthService_RefreshProviderToken_CodeAssist_NoProjectID_FailsEmp
 	codeAssist := &mockGeminiCodeAssistClient{
 		loadCodeAssistFunc: func(ctx context.Context, accessToken, proxyURL string, req *geminicli.LoadCodeAssistRequest) (*geminicli.LoadCodeAssistResponse, error) {
 			return &geminicli.LoadCodeAssistResponse{
-				CurrentTier: &geminicli.TierInfo{ID: "STANDARD"},
+				CurrentTier: &protocolgemini.TierInfo{ID: "STANDARD"},
 			}, nil
 		},
 	}

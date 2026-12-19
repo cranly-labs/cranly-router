@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/team"
@@ -90,10 +89,7 @@ type InvalidAuthAbuseConfig struct {
 type Options struct {
 	// Now is read at each expiry or outbox scheduling decision when supplied.
 	// Install a concurrency-safe callback before concurrent use of the retained Options.
-	Now func() time.Time
-	// Calendar supplies the location captured by NewAPIKeyService for daily
-	// counter names. The constructed service calendar reads the wall clock in that location.
-	Calendar   timezone.Calendar     // calendar for daily usage dates
+	Now        func() time.Time
 	APIKeyAuth APIKeyAuthCacheConfig // captured authentication cache configuration
 	// Default is retained for later credential generation. An empty or
 	// whitespace-only prefix selects sk-; otherwise generation uses the supplied text.
@@ -227,26 +223,14 @@ func DeriveHeaderIdentityHashKey(secret string) []byte {
 	return key
 }
 
-// SetGroupFastPolicy binds the group acceleration normalizer used during
-// ordinary snapshot construction. The service retains this callback, and the
-// setter is unsynchronized; callers install it before concurrent snapshot
-// creation.
-func (s *APIKeyService) SetGroupFastPolicy(policy func(string, bool) string) {
-	s.groupFastPolicy = policy
-}
-
-// groupPolicy resolves a group's acceleration choice through the bound service
-// callback, then Options callback. With neither present it returns the supplied
-// raw group choice; callers provide a nonnil group and normalize standalone
-// inputs themselves.
+// groupPolicy resolves a group's acceleration choice through the Options
+// callback. When absent it returns the supplied raw group choice; callers
+// provide a nonnil group and normalize standalone inputs themselves.
 func (s *APIKeyService) groupPolicy(g *routing.Group) string {
-	if s.groupFastPolicy != nil {
-		return s.groupFastPolicy(g.OpenAIFastPolicy, g.ForceOpenAIFast)
-	}
 	if s.cfg != nil && s.cfg.GroupFastPolicy != nil {
 		return s.cfg.GroupFastPolicy(g.OpenAIFastPolicy, g.ForceOpenAIFast)
 	}
-	// Standalone assembly can omit both callbacks. Return the supplied group
+	// Standalone assembly can omit the callback. Return the supplied group
 	// value in that case, so its caller owns any required normalization.
 	return g.OpenAIFastPolicy
 }

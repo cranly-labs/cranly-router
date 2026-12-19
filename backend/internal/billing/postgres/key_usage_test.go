@@ -48,12 +48,7 @@ func TestAPIKeyRateLimitSQL_UsesUnifiedCalendarAnchors(t *testing.T) {
 	}()
 
 	ctx := context.Background()
-	store := NewKeyUsageStore(nil, db)
-
-	mock.ExpectExec("UPDATE api_keys SET").
-		WithArgs(10.0, int64(42), anchorsYesterday.Now, anchorsYesterday.DayStart, anchorsYesterday.WeekStart).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	require.NoError(t, store.IncrementRateLimitUsageAt(ctx, 42, 10.0, anchorsYesterday))
+	store := NewKeyUsageStore(db)
 
 	mock.ExpectExec("UPDATE api_keys SET").
 		WithArgs(int64(42), anchorsToday.Now, anchorsToday.DayStart, anchorsToday.WeekStart).
