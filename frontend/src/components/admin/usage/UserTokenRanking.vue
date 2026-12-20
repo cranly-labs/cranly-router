@@ -2,7 +2,9 @@
   <!-- The parent usage card supplies this ranking's surface and shared filters; this component owns its rows and limit selector. -->
   <div>
     <!-- Ranking description and result limit -->
-    <div class="card-header mx-4 flex flex-wrap items-center justify-between gap-3 py-3 sm:mx-6">
+    <div
+      class="flex flex-wrap items-center justify-between gap-3 border-b border-black/6 px-4 py-3 dark:border-dark-700 sm:px-6"
+    >
       <p class="text-xs text-gray-400 dark:text-gray-500">{{
         t('admin.usage.tokenRanking.subtitle')
       }}</p>
@@ -20,7 +22,7 @@
     <div class="overflow-x-auto">
       <table
         :aria-busy="loading"
-        class="w-full min-w-max divide-y divide-gray-200 dark:divide-dark-700"
+        class="w-full min-w-max divide-y divide-black/6 dark:divide-dark-700"
       >
         <thead class="bg-surface">
           <tr>
@@ -50,7 +52,7 @@
           </tr>
         </thead>
         <TableSkeletonBody v-if="loading" :columns="sortableColumns.length + 2" />
-        <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+        <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
           <tr v-if="items.length === 0">
             <td :colspan="sortableColumns.length + 2">
               <EmptyState compact :title="t('admin.dashboard.noDataAvailable')" />
