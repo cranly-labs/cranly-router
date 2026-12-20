@@ -46,11 +46,13 @@
 | `TablePageLayout` 区间 | 组间 8px，末组到表格 16px | API 密钥页和 MCP 管理页的端点条例外，到上方工具栏和到表格均为 8px |
 | `RuleListEditor` 区间 | 卡片 16px，线形 8px | 标题操作区到卡片列表及卡片行之间 16px；线形行到标题操作区 8px |
 | 卡片内边距 | `p-6` / `p-4` | 独立卡片 `p-6`；嵌套面板、网格卡和统计卡 `p-4` |
+| 卡片标题行 | `.card-header`（`mx-6 border-b py-6`） | 自带左右缩进 24px 的内容分隔线（`border-black/6`、深色 `dark-700`），不到卡片边缘；卡片用更紧边距时在调用处覆盖 `mx-*` 与 `py-*`，同底色内嵌列表的 `divide-y` 容器同步加同档 `px-*` |
 
 其他通用布局规则：
 
+- 通栏与缩进分隔线：卡片与静态面板的标题行下方、底部操作行上方不画左右拉到底的通栏线，统一使用缩进到内容边距的分隔线（`.card-header` 或对应 `mx-* border-t`）；滚动弹窗和浮层的首尾分隔线仅在内容被遮挡时淡入，见[弹窗](#弹窗)；分区线、表格行线、页签轨道等结构分隔线保留。
 - 筛选与正文间距：筛选弹层内带标签字段按表单间距排列；分页摘要、正文信息组和卡片区块各自按上下文设间距。
-- 标题行底部对齐：页面或卡片标题带说明文字时，同行操作区与整块标题说明底部对齐（`AppLayout` 页头用 `items-end`，自绘页头和带说明卡片标题行同此）。补充信息放进可选 `page-heading-meta` 插槽（说明下方 8px，如用户仪表盘实时状态条），窄屏纵向堆叠时只在横排断点开启底部对齐。
+- 标题行垂直居中：标题带说明文字时，同行的开关、按钮、徽标等操作区与整块标题和说明垂直居中，不对齐标题行或底边（`AppLayout` 页头、`SettingsCard`、`SettingsSection`、`SettingRow` 均用 `items-center`，自绘页头、卡片标题行和设置行同此）。复选框仍与其标签首行对齐。补充信息放进可选 `page-heading-meta` 插槽（说明下方 8px，如用户仪表盘实时状态条），窄屏纵向堆叠时只在横排断点开启居中。
 - 控制台水平内边距：控制台的 header 与 main 共用 `px-4 md:px-6 lg:px-8`，各断点边缘对齐。
 - 公共顶栏 `AppHeader`：默认首页和控制台共用。左侧为品牌与返回仪表盘图标；右侧依次为[全局搜索](#global_search)入口、文字导航（模型广场、公告、文档、联系我们、当前语言）、访客主题按钮、分隔线、余额与头像。
 - 顶栏导航与首页模式：文字导航末尾不加箭头或下拉标记，公告未读时在文字右上角显示红点。登录用户在头像菜单切主题，访客用顶栏按钮。首页通过 `public-page` 隐藏侧栏开关并预留顶栏高度；自定义 HTML 或 iframe 首页使用全页模式。
@@ -95,7 +97,7 @@
 ### 选择框、分段切换与输入框图标
 
 - 选择框与下拉触发器：统一用 `components/common/Select.vue`，禁用原生 `<select>`（需代码评审把关）；`Select`、`DateRangePicker`、`DateTimePicker` 触发器组合 `input input-trigger` 与状态类。
-- 分段切换：2 到 5 个互斥选项用 `.segmented`、`.segmented-item`、`.segmented-item-active` 加 `v-segmented`（`directives/segmented.ts`），放进 36px 工具栏加 `h-9 items-stretch`。页面级大页签用 `.tabs`。
+- 分段切换：2 到 5 个互斥选项用 `.segmented`、`.segmented-item`、`.segmented-item-active` 加 `v-segmented`（`directives/segmented.ts`），放进 36px 工具栏加 `h-9 items-stretch`。卡片顶部的下划线页签轨道用 `UsageDetailTabs` 这类 `border-b-2` 指示条样式，系统设置页签用侧栏链接状态。
 - 分段视觉细节：选中项保留 1px 描边以保证浅色辨识度；圆角取 `--segmented-item-radius`（`control` 减 1px 边框与 2px 内边距，调整轨道边框或内边距时同步更新）。
 - 输入框图标与前后缀：使用 `style.css` 的 `input-icon-wrap`、`input-icon` / `input-icon-right`（可点操作加 `input-icon-action`）与 `input-has-icon` / `input-has-icon-right`。留白由 `inset + slot` 推算：
 
@@ -191,7 +193,11 @@
 
 - 默认基类 `BaseDialog`：支持 `narrow`、`normal`、`wide`、`extra-wide`、`full` 五档，内置 Esc、外部点击、焦点与滚动锁。输入法组词期间按 Esc 不关闭；面板内含全部控件时可开 `trapFocus`（默认关，版本更新日志启用并在关闭后回焦版本徽标）。
 - 头部插槽与滚动：头部含 `subtitle`（`text-xs`）、`header-icon`、`header-actions`，滚动区经 `.modal-content` 隐藏滚动条；分页表单设 `bodyScroll=false` 固定头、页签与底栏（分组、提供商与属性配置均用此模式）。
-- 贴边分栏工作区：设 `flush` + `bodyScroll=false` 各栏自滚动；侧栏用 `bg-surface-subtle` 加单侧分隔线，底栏配 `rounded-b-surface sm:rounded-b-dialog`。窄屏上下堆叠时 `min-h-0 flex-1` 仅在 `md:` 生效，避免内容被压扁。
+- 滚动分隔线：头部、内容与底栏靠留白分区（桌面端四周 24px，标题到内容 20px，内容到按钮 24px），静止时不画分隔线。
+  - `useScrollEdges` 检测滚动区上下是否有被遮挡的内容，在 `.modal-content` 上标 `data-overflow-top` / `data-overflow-bottom`，对应分隔线（`border-black/6`，深色 `dark-700`）以 `--motion-fast` 淡入。
+  - `bodyScroll=false` 时内嵌滚动区经 `useDialogScrollRegion` 登记（`SettingsTabs` 已登记内容区），只控制底栏分隔线，页签轨道本身就分隔了头部。
+  - 手写滚动面板（公告列表、登录协议确认、订阅浮层、插件日志）用 `.scroll-divider-b` / `.scroll-divider-t`，把 `useScrollEdges` 的结果绑到 `data-clipped`。
+- 贴边分栏工作区：设 `flush` + `bodyScroll=false` 各栏自滚动；侧栏用 `bg-surface-subtle` 加单侧分隔线，底栏与主栏同底、不画顶线。窄屏上下堆叠时 `min-h-0 flex-1` 仅在 `md:` 生效，避免内容被压扁。
 - 提供商连接测试参考实现：共用标题、侧栏宽度、三列指标与 `ProviderTestResultView`（决策测试用 `SystemOneTestAnswers`，格式选择在标签旁，问题标识及条件折叠；批量测试详情复用同一结果组件）。
 - 嵌套层级与安全凭证：嵌套弹窗传 `z-index="modal-nested"`（`Z_INDEX.MODAL_NESTED`），同层按挂载顺序叠放（如余额记录开充值框）。TOTP、登录验证、提权用 `AuthCardDialog`（居中图标头、无关闭按钮、`p-6`、原地渲染、`z-index` 控嵌套）。
 - 公告弹窗：正文用 `AnnouncementArticle`（标题、分钟时间、渐隐 Markdown）。`AnnouncementBell` 定高 `36rem`（未读加粗配青点，7 天内相对时间/更早月日，详情层叠列表并设 `inert`，Esc 先退再关）；`AnnouncementPopup` 随内容高，自动弹出带“知道了”。
@@ -216,10 +222,10 @@
 | --- | --- |
 | `SettingsTabs` | 接收 `tabs`（`key`/`label`/`hidden`）提供同名插槽；面板常驻挂载保留草稿，`hidden` 隐藏当前页签时回首个可见项；切页滚顶，支持方向键/`Home`/`End` |
 | `SettingsSection` | 提供 `text-sm font-semibold` 标题、`.input-hint` 说明与 `actions` 插槽；相邻分区自动加 `border-t pt-6`，分区间距 24px、区内 16px；`.input-label` 专用于字段标签 |
-| `SettingToggleRow` / `SettingRow` | 布尔项用 `SettingToggleRow`（左标题/说明/可选 `HelpTooltip`、右 `Toggle size="md"` inset；风险提示放 `hint` 插槽）；选择框或短输入框用 `SettingRow` + `field`（宽 `sm:w-56`，窄屏上下排）；无说明时垂直居中 |
+| `SettingToggleRow` / `SettingRow` | 布尔项用 `SettingToggleRow`（左标题/说明/可选 `HelpTooltip`、右 `Toggle size="md"` inset；风险提示放 `hint` 插槽）；选择框或短输入框用 `SettingRow` + `field`（宽 `sm:w-56`，窄屏上下排）；控件与标题和说明整体垂直居中 |
 | `SettingsSubpanel` | 依赖开关的条件字段放进 `Collapse` 包裹的 `SettingsSubpanel`（`rounded-surface`、淡边框、浅底、`p-4`） |
 | `SettingsSegmented` / `SettingsNotice` | 2-5 互斥项用 `SettingsSegmented`（传 `:ariaLabel` 输出 `aria-label`），带图标说明的类型选卡选中显高对比中性描边（`border-black/30 dark:border-dark-400`）；提示用 `SettingsNotice`（`info`/`warning`/`error`） |
-| `SettingsCard` | 整页设置分组容器：`text-lg` 头部、`p-6` 内容、分区间隔 24px；卡内不放保存按钮，工具按钮和总开关放 `actions` 插槽 |
+| `SettingsCard` | 整页设置分组容器：`text-lg` 头部（`.card-header` 缩进分隔线）、`p-6` 内容、分区间隔 24px；卡内不放保存按钮，工具按钮和总开关放 `actions` 插槽 |
 | `LocalizedEditor` / `LocalizedFieldsEditor` | 运营多语言文案：表单内仅编原文，标签行右侧 `text-xs` 译文入口（过期或待选原文语言变琥珀色）；点击开 `modal-nested` 贴边分栏翻译弹窗，支持 `placeholder`/`inputClass`/`layout` |
 | `SettingsTagInput` | 逐条录入字符串列表（邮箱后缀、转发 IP 头、模型媒体参数）；组件负责展示与转发事件，分隔、去重和规范化由调用方处理 |
 | `BulkApplyField` | 批量编辑包装器：左侧 `${id}-enabled` 复选框控制是否提交，未勾选时内容区加 `inert` 并置灰；布尔项放 `control` 插槽 |
@@ -241,7 +247,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 0. 画布 | `--surface-canvas`（别名 `--page-bg`） | `bg-surface-canvas` | `#FCFCFE` | `#0A0A0B` | 页面根底色（`html`/`body`/`.ba-theme-shell`/`.settings-tabs-sticky`）、深色 `.sidebar` 与深色 `.site-header` |
 | 1. 主表面 | `--surface-base` | `bg-surface` | `#FFFFFF` | `#0F0F10` | 同级容器与控件统一底色：卡片、表格（`thead`、`tbody`、固定列、分页栏）、`.input`、`.btn-secondary`、下拉/日期/筛选触发器、端点条、全局搜索入口、弹窗、`.dropdown`、`.action-menu`、`.kbd`、未选复选框、浅色 `.sidebar`、浅色 `.site-header`、`.canvas-island`（`/85`） |
-| 2. 静态弱底 | `--surface-subtle` | `bg-surface-subtle` | `#FAFAFA` | `#131315` | 卡片或弹窗内的嵌套子卡与轻度嵌套区域（模型广场模型卡、运维 KPI 与系统状态子卡、`SettingsSubpanel`、贴边弹窗侧栏、展开行、`.segmented`/`.tabs` 轨道、引用块、代码块、禁用输入框、细边框中性 chip） |
+| 2. 静态弱底 | `--surface-subtle` | `bg-surface-subtle` | `#FAFAFA` | `#131315` | 卡片或弹窗内的嵌套子卡与轻度嵌套区域（模型广场模型卡、运维 KPI 与系统状态子卡、`SettingsSubpanel`、贴边弹窗侧栏、展开行、`.segmented` 轨道、引用块、代码块、禁用输入框、细边框中性 chip） |
 | 3. 悬停反馈 | `--surface-hover` | `hover:bg-surface-hover` | `#F4F4F5` | `#17171A` | 全部中性交互悬停态（表格行、可排序表头、次级/幽灵按钮、菜单项、侧栏链接、分页按钮） |
 | 4. 强中性填充 | `--surface-strong` | `bg-surface-strong` | `#E4E4E7` | `#27272A` | 骨架屏 `.skeleton`、进度条轨道 `.progress`、深色分段选中滑块、日期区间端点 |
 | 中性徽章与图标底色 | `--surface-badge` | `bg-surface-badge` | 引用 `--surface-hover` | 引用 `--surface-strong` | 灰色标签（含 `.badge-gray`）、计数、状态标记和菜单或卡片内的灰色图标底。文字、边框与彩色状态分别由组件指定 |
@@ -289,8 +295,8 @@
 - 卡片内嵌套子卡：位于 `.card` 内的子卡统一用 `bg-surface-subtle` 配细边框。模型广场的可交互模型卡用 `border-black/6`，运维看板的静态子卡用 `border-gray-200/70`，深色均用 `dark:border-dark-700`。
 - 品牌色边界：`primary-*`（`600` `#12A7E8`、深 `500` `#00D2FF`、`700` `#0B8FD8`）与 `accent-*` 色值固定，限主按钮、激活导航/页签/链接、进度条、角标、开关/复选/焦点环、单选字与勾、`.code` 及图表主线；插件 `--tr-color-*` 映射 `--surface-*`/`--ink-*`。
 - 品牌色保真：凡需品牌色之处须取参考组件在对应主题与交互态下的精确 token，严禁替换、调亮调暗或降低透明度（使用 `oil-ui-pro` 等外部 UI 技能时同样适用）；对比度与可读性一律通过布局、字重或周边表面解决。
-- 品牌与菜单选中态：未选中悬停统一用 `hover:bg-surface-hover`；`.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌字，单选菜单仅用品牌字配对勾。
-- 柔和中性激活态：分页当前页、紧凑分段（`.tabs`/`.segmented`）、时间窗与日期快捷项统一采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
+- 品牌与菜单选中态：未选中悬停统一用 `hover:bg-surface-hover`；`.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌字，悬停时颜色保持不变（系统设置页签同此），单选菜单仅用品牌字配对勾。
+- 柔和中性激活态：分页当前页、紧凑分段（`.segmented`）、时间窗与日期快捷项统一采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
 - 禁用离散中性色：`check:ui` 拦截 `dark-950`、深色 `gray/slate/zinc/neutral/stone/black` 底、浅色低阶灰底、半透明中性底、`<style>` 硬编码底、`text-primary-900/*` 与 `text-slate/zinc/neutral/stone-*`（品牌例外加 `check-ui-allow`）。
 - 透明度与中性边框：浅色容器/控件边用 `border-black/8`、分隔线 `border-black/6`；深色统一用 `dark-*`（修饰符与档位透明度相乘，如 `dark:border-dark-600/70` 为 3.15%，裸 CSS 用 `theme('borderColor.dark.600')`），禁 `gray`/`slate` 实色边。
 - 页面与导航底色：`html`/`body`/主题壳/滚动条轨道均用 `var(--page-bg)`（无渐变）。`.site-header` 与 `.sidebar` 均用不透明导航底色 `bg-surface dark:bg-surface-canvas`；顶栏与侧栏深色边线用 `dark-800`，控件与卡片用 `dark-600`。

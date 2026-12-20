@@ -554,7 +554,11 @@ onUnmounted(() => {
 }
 
 .toc-header {
-  @apply flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-dark-600;
+  @apply mx-4 flex items-center justify-between border-b border-black/6 py-3;
+}
+
+.dark .toc-header {
+  @apply border-dark-700;
 }
 
 .toc-title {

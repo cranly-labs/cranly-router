@@ -2,7 +2,7 @@
   <AppLayout>
     <div class="space-y-4">
       <!-- The title and date controls share the page toolbar row. -->
-      <section class="flex flex-row items-end justify-between gap-3">
+      <section class="flex flex-row items-center justify-between gap-3">
         <div class="min-w-0">
           <h1 class="page-title">{{ t('usageRanking.title') }}</h1>
           <p class="page-description">{{ t('usageRanking.description') }}</p>
@@ -62,7 +62,7 @@
           aria-hidden="true"
         >
           <div
-            class="flex flex-col gap-2 border-b border-black/6 px-5 py-4 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
+            class="card-header mx-5 flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <div class="space-y-1.5">
               <Skeleton :width="124" :height="18" />
@@ -123,7 +123,7 @@
           class="overflow-hidden rounded-surface border border-black/8 bg-surface dark:border-dark-600"
         >
           <div
-            class="flex flex-col gap-2 border-b border-black/6 px-5 py-4 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
+            class="card-header mx-5 flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <div>
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
