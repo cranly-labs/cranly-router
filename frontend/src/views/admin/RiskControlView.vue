@@ -52,7 +52,7 @@
           </div>
         </div>
         <div class="card overflow-hidden" aria-hidden="true">
-          <div class="card-header space-y-4 pb-5">
+          <div class="space-y-4 border-b border-black/6 px-6 pb-5 pt-6 dark:border-dark-700">
             <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div class="min-w-0 flex-1 space-y-2">
                 <Skeleton :width="144" :height="20" />
@@ -409,7 +409,9 @@
         </div>
 
         <div class="card overflow-hidden">
-          <div class="card-header flex flex-col gap-4 pb-5">
+          <div
+            class="flex flex-col gap-4 border-b border-black/6 px-6 pb-5 pt-6 dark:border-dark-700"
+          >
             <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -601,7 +603,7 @@
           </div>
 
           <div v-if="activeRecordTab === 'moderation'" class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+            <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">
                 <tr>
                   <th
@@ -651,7 +653,7 @@
                 :columns="10"
                 cell-class="px-5 py-3"
               />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="logs.length === 0 && !recordsError">
                   <td colspan="10">
                     <EmptyState compact :title="t('admin.riskControl.emptyLogs')" />
@@ -790,7 +792,7 @@
           </div>
 
           <div v-else class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+            <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">
                 <tr>
                   <th
@@ -832,7 +834,7 @@
                 :columns="8"
                 cell-class="px-5 py-3"
               />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="cyberWarnings.length === 0 && !recordsError">
                   <td colspan="8">
                     <EmptyState compact :title="t('admin.riskControl.emptyCyberWarnings')" />
