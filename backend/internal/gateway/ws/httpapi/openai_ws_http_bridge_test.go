@@ -191,6 +191,31 @@ func TestPrepareOpenAIWSHTTPBridgeBodyPreservesUnknownModelReasoning(t *testing.
 	require.Equal(t, "none", gjson.GetBytes(officialBody, "reasoning.effort").String())
 }
 
+// TestWSHTTPBridgeResponsesZstd records outbound encoding on the bridge turn
+// while keeping WebSocket frames and the completion usage independent.
+func TestWSHTTPBridgeResponsesZstd(t *testing.T) {
+	sse := `data: {"type":"response.completed","response":{"id":"resp_zstd","model":"gpt-5.5","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n"
+	upstream := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(sse))}}
+	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: upstream})
+	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+		LoadLocation: time.LoadLocation, ID: 12, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+		Extra: map[string]any{providercore.ResponsesZstdEnabledKey: true, providercore.ResponsesZstdMinBytesKey: 64},
+	}}
+	payload := []byte(fmt.Sprintf(`{"type":"response.create","model":"gpt-5.5","stream":true,"input":%q}`, strings.Repeat("hello ", 500)))
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(t.Context(), c, wsHTTPBridgeTurnInput{Provider: provider, Token: "test-token", Payload: payload, PayloadBytes: len(payload), OriginalModel: "gpt-5.5", Turn: 1, WriteClient: func(b []byte) error {
+		require.True(t, json.Valid(b))
+		return nil
+	}})
+	require.NoError(t, err)
+	require.NotNil(t, result.Timings)
+	got := result.Timings.Values
+	require.Equal(t, int64(1), got["upstream_request_compressed"])
+	require.Equal(t, int64(len(upstream.lastBody)), got["upstream_request_bytes"])
+	require.Greater(t, got["upstream_request_original_bytes"], got["upstream_request_bytes"])
+}
+
 // TestProxyOpenAIWSHTTPBridgeTurn_KeepsOutboundAndObservedServiceTiersSeparate
 // sends priority while the terminal declares default. The upstream request and
 // result ServiceTier retain priority, while UpstreamResponseServiceTier and
@@ -2822,7 +2847,7 @@ func TestHTTPBridgeUsesTransportAttemptForDiagnostics(t *testing.T) {
 			ctx := context.WithValue(t.Context(), telemetry.RequestID, "turn")
 			ctx = telemetry.WithRequestCapture(ctx, telemetry.RequestRecord{RequestID: "turn", StartedAt: time.Now()}, func(r telemetry.RequestRecord) { saved = r })
 			ctx = telemetry.WithRequestProvider(ctx, 7, "X-Custom")
-			target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1, Extra: map[string]any{providercore.ProviderExtraUpstreamRequestIDHeader: "X-Custom"}}}
+			target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1, Extra: map[string]any{providercore.ProviderExtraUpstreamRequestIDHeader: "X-Custom", providercore.ResponsesZstdEnabledKey: true, providercore.ResponsesZstdMinBytesKey: 64}}}
 			responses := []*http.Response{}
 			if mode == "retry" {
 				responses = append(responses, &http.Response{StatusCode: 400, Header: http.Header{"X-Custom": {"rejected"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","code":"invalid_parameter","param":"truncation","message":"Unsupported parameter: truncation"}}`))})
@@ -2842,13 +2867,21 @@ func TestHTTPBridgeUsesTransportAttemptForDiagnostics(t *testing.T) {
 			svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{}, transport: transport})
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil).WithContext(ctx)
-			payload := []byte(`{"type":"response.create","model":"gpt-5","input":"hi","truncation":"auto"}`)
+			payload := []byte(`{"type":"response.create","model":"gpt-5","input":"` + strings.Repeat("example ", 500) + `","truncation":"auto"}`)
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(ctx, c, wsHTTPBridgeTurnInput{Provider: target, Token: "sk-test", Payload: payload, PayloadBytes: len(payload), OriginalModel: "gpt-5", Turn: 1, WriteClient: func([]byte) error { return nil }})
 			require.Len(t, saved.Attempts, count)
 			require.Equal(t, "selected", saved.Attempts[count-1].RequestID)
+			if mode == "failure" || mode == "retry" {
+				require.Equal(t, "failed", saved.Attempts[0].Outcome)
+				values := saved.Attempts[0].FailureTimings
+				require.Equal(t, int64(telemetry.CompressionApplied), values["upstream_request_compression_status"])
+				require.Equal(t, int64(1), values["upstream_request_compressed"])
+				require.Equal(t, int64(1), values["upstream_request_zstd_level"])
+				require.Greater(t, values["upstream_request_original_bytes"], values["upstream_request_bytes"])
+				require.Contains(t, values, "upstream_request_compression_ms")
+			}
 			if mode == "failure" {
 				require.Error(t, err)
-				require.Equal(t, "failed", saved.Attempts[0].Outcome)
 				return
 			}
 			if mode == "interrupted" {
@@ -2863,8 +2896,10 @@ func TestHTTPBridgeUsesTransportAttemptForDiagnostics(t *testing.T) {
 			input := gatewayprovider.CaptureOpenAI(ctx, &gatewayprovider.OpenAICapture{Result: result, Provider: target.View()})
 			require.Nil(t, input.Result.UpstreamRequestID)
 			require.Equal(t, "completed", saved.Attempts[count-1].Outcome)
+			require.Nil(t, saved.Attempts[count-1].FailureTimings)
+			require.Equal(t, int64(telemetry.CompressionApplied), result.Timings.Values["upstream_request_compression_status"])
 			if mode == "retry" {
-				require.Equal(t, "failed", saved.Attempts[0].Outcome)
+				require.Greater(t, saved.Attempts[0].FailureTimings["upstream_request_original_bytes"], result.Timings.Values["upstream_request_original_bytes"])
 			}
 			require.Contains(t, saved.Aliases, telemetry.RequestAlias{Kind: "response", Value: "resp_bridge", Source: "response.id", AttemptNumber: count, ProviderID: 7})
 			for _, alias := range saved.Aliases {
