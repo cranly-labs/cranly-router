@@ -47,6 +47,10 @@ import (
 // conversion and the creative worker keep the same input IR across attempts.
 // A local encoding failure does not count against the selected provider.
 func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request) *AttemptDiagnostics {
+	return d.executeIR(ctx, target, req, nil)
+}
+
+func (d *Dependencies) executeIR(ctx context.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request, exchange *taskExchange) *AttemptDiagnostics {
 	if target == nil || d == nil {
 		return &AttemptDiagnostics{TerminalErr: gatewayimage.NonRetryableError("image execution provider is missing")}
 	}
@@ -58,6 +62,7 @@ func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.Ex
 			TerminalErr: gatewayimage.NonRetryableError("encode image request: %v", err),
 		}
 	}
+	a.exchange = exchange
 	var diag AttemptDiagnostics
 	switch target.Record.Platform {
 	case capability.PlatformOpenAI:
@@ -78,6 +83,9 @@ func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.Ex
 		}
 		diag.FailoverErr = nil
 		diag.Retryable = false
+	}
+	if exchange != nil && !diag.invalidOutput {
+		exchange.resolve(&diag)
 	}
 	diag.FixedImageTier = a.fixedTier
 	diag.SentQuality = a.quality
@@ -233,6 +241,9 @@ func (d *Dependencies) executeOpenAIAttempt(
 		},
 	}
 
+	if a.exchange != nil {
+		responseOpts.OnInterrupted = func() { a.exchange.interrupted.Store(true) }
+	}
 	retryAgent := false
 	streamPrefix := "image_generation"
 	if protocolID == protocol.ProtocolImagesEdits {
@@ -249,7 +260,9 @@ func (d *Dependencies) executeOpenAIAttempt(
 		Options:        responseOpts,
 		Enter:          d.Enter,
 		Do: func(req *http.Request) (*http.Response, error) {
-			return d.Transport.DoWithTLS(req, proxyURL, target.Record.ID, target.Record.Concurrency, d.Requests.TLSProfile(target))
+			return a.exchange.send(req, func(req *http.Request) (*http.Response, error) {
+				return d.Transport.DoWithTLS(req, proxyURL, target.Record.ID, target.Record.Concurrency, d.Requests.TLSProfile(target))
+			})
 		},
 		TransportError: func(transportErr error) error {
 			if errors.Is(transportErr, context.Canceled) || errors.Is(transportErr, context.DeadlineExceeded) || ctx.Err() != nil {
@@ -640,7 +653,9 @@ func (d *Dependencies) executeGeminiAttempt(
 			ApplyHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, target, upstreamModel),
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
-			return d.Transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
+			return a.exchange.send(req, func(req *http.Request) (*http.Response, error) {
+				return d.Transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
+			})
 		},
 		HTTPError: func(status int, message string) error {
 			transportStatus = status
@@ -836,7 +851,9 @@ func (d *Dependencies) executeGrokAttempt(
 		StartedAt:  time.Now(),
 		Enter:      d.Enter,
 		Do: func(httpReq *http.Request) (*http.Response, error) {
-			return d.Transport.Do(httpReq, proxyURL, target.Record.ID, target.Record.Concurrency)
+			return a.exchange.send(httpReq, func(httpReq *http.Request) (*http.Response, error) {
+				return d.Transport.Do(httpReq, proxyURL, target.Record.ID, target.Record.Concurrency)
+			})
 		},
 		AfterExchange: func(_ time.Duration, exchangeErr error) error {
 			if exchangeErr == nil || errors.Is(exchangeErr, context.Canceled) || errors.Is(exchangeErr, context.DeadlineExceeded) || ctx.Err() != nil {
@@ -1023,6 +1040,9 @@ func (diag *AttemptDiagnostics) resultFailure(err error, response *upstream.Imag
 	if !ok {
 		return false
 	}
+	// An explicit file failure remains terminal even if the transport
+	// also broke while waiting for the next frame.
+	diag.invalidOutput = failure.Code != upstream.InvalidImageResponseCode || diag.ObservedImages > 0
 	// An invalid inline file never established a billable final image.
 	// Keep the usage evidence and terminal classification for diagnostics.
 	if failure.Code == upstream.InvalidImageOutputCode && diag.Response == nil {

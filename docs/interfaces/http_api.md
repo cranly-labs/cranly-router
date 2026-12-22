@@ -363,10 +363,10 @@ RequestLogger
 - 分组禁用客户端协议时，在提供商选择、计费、重试和 fallback 之前返回 403 并记录 `LocalPolicyDenied`。模型列表 GET 不受生成协议开关限制。
 - 错误响应隐去上游凭据、代理 URL、原始 service account、数据库错误和未脱敏请求正文。流式响应一旦开始，无法再写普通 JSON 错误，只能按流协议结束或发送协议允许的错误事件。
 
-<a id="chat_cost_errors"></a>
-### 对话费用保护拒绝
+<a id="api_cost_errors"></a>
+### API 请求费用保护拒绝
 
-仅[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)在转发前拦截的下列四类请求使用英文金额提示，并以 `No charges were incurred.` 结尾。普通 RPM、其他资金准入、服务故障和已经转发的请求均不附加该提示。
+[API 请求费用保护](../domains/routing_and_billing.md#api_cost_guard)在首次转发前拦截下列四类请求时，英文金额提示以 `No charges were incurred.` 结尾。换号后的拒绝、普通 RPM、其他资金准入和服务故障不附加该提示。明确生图时建议减少张数、降低分辨率或画质。
 
 | HTTP | 错误码 | 提示内容 |
 | --- | --- | --- |
@@ -375,6 +375,8 @@ RequestLogger
 | 403 | `insufficient_estimated_quota` | 预估费用与可用额度，建议缩短对话或充值，自动结算另建议购买订阅 |
 | 403 | `insufficient_subscription_quota` | 预估费用与指定订阅剩余额度，建议缩短对话或切换订阅，符合条件的本人另提示可在面板撤销 |
 
+- Images 换号后若因费用保护被拒，已发送 JSON 空白保活的请求仍以 JSON 错误对象结束。已开始 SSE 的请求发送错误事件。均保留已提交的 HTTP 状态，在监控中记录原本要返回的状态。
+- 请求尚未估价时，如果鉴权发现仅因任务预占而没有可用额度，标准入口返回 429 和 `CONCURRENT_COST_LIMIT_EXCEEDED`，不附带金额。
 - 金额使用站点余额单位的英文显示名，缺少译文时回退到站点原文。默认两位小数，小额和相近的费用按需提高精度。不披露透支容忍值或估算系数。
 - OpenAI 与 Anthropic 在 `error.code` 返回错误码。已提交的 SSE 保留 HTTP 状态，Responses 使用 `response.failed` 的 `response.error`，Chat 与 Messages 使用 `event: error`。
 - Gemini 原生与转换路径保留 Google 数值 `error.code` 与 `status`，在 `error.details` 的 `google.rpc.ErrorInfo` 中提供大写 `reason` 和原码 `metadata.code`，流式为纯 data 帧。
