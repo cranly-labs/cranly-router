@@ -26,7 +26,8 @@ import (
 // imageAttempt keeps the encoded payload with its request identity so a
 // credential recovery can replay it without rebuilding or remapping the IR.
 type imageAttempt struct {
-	fixedTier      string // populated only for resolution-priced dialects
+	exchange       *taskExchange // set only for durable worker execution
+	fixedTier      string        // populated only for resolution-priced dialects
 	quality        string
 	body           []byte
 	contentType    string
@@ -492,4 +493,15 @@ func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
 		ratio = nearestAspect(fmt.Sprintf("%d:%d", w, h), []string{"1:1", "3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "21:9", "9:21"})
 	}
 	return tier, ratio
+}
+
+// ProjectEstimate applies the same outbound geometry as conversion without
+// allocating the encoded request or copying reference bytes.
+func ProjectEstimate(target *gatewayprovider.ExecutionProvider, model string, options *ir.ImageOptions) *ir.ImageOptions {
+	upstream := target.Route.Protocol()
+	route := convert.Route{Upstream: upstream}
+	route.Dialect.Image.Grok = target.Record.Platform == capability.PlatformGrok
+	request := &ir.Request{Model: model, Image: options.Clone()}
+	projectImageOptions(request, route, gatewayprovider.ExecutionModelAttributes(target, model))
+	return request.Image
 }
