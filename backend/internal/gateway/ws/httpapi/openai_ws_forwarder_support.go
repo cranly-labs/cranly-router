@@ -13,6 +13,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -79,16 +80,7 @@ func openAIWSPayloadTransientStatus(payload []byte) int {
 	if len(payload) == 0 {
 		return 0
 	}
-	status := int(gjson.GetBytes(payload, "response.error.status_code").Int())
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, "response.error.status").Int())
-	}
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, "error.status_code").Int())
-	}
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, "error.status").Int())
-	}
+	status := upstreamopenai.ExplicitEventStatus(payload)
 	if gatewayprovider.IsTransientProviderFailure(status, payload) {
 		return status
 	}
@@ -120,40 +112,13 @@ func openAIWSPayloadTransientStatus(payload []byte) int {
 	}
 }
 
-// openAIWSErrorPolicyStatus resolves a provider-policy status from an event
-// payload. It checks valid 400 through 599 numeric fields in top-level error
-// before response.error, using status_code before status at each location.
-// Empty payloads return zero; absent or invalid numeric fields continue to
-// protocol classification.
-//
-// Code and type come from ParseWSErrorEventFields, with missing values filled
-// individually from response.error. WSErrorHTTPStatusFromRaw supplies the
-// final mapping. Retaining an explicit status keeps custom provider rules, 429
-// handling, and close presentation tied to the event's supplied failure rather
-// than its broader error label.
+// openAIWSErrorPolicyStatus shares the stream classifier with HTTP bridges.
+// An absent event has no status and must not trigger provider feedback.
 func openAIWSErrorPolicyStatus(payload []byte) int {
 	if len(payload) == 0 {
 		return 0
 	}
-	for _, path := range []string{
-		"error.status_code",
-		"error.status",
-		"response.error.status_code",
-		"response.error.status",
-	} {
-		status := int(gjson.GetBytes(payload, path).Int())
-		if status >= http.StatusBadRequest && status <= 599 {
-			return status
-		}
-	}
-	codeRaw, errTypeRaw, _ := openai.ParseWSErrorEventFields(payload)
-	if codeRaw == "" {
-		codeRaw = strings.TrimSpace(gjson.GetBytes(payload, "response.error.code").String())
-	}
-	if errTypeRaw == "" {
-		errTypeRaw = strings.TrimSpace(gjson.GetBytes(payload, "response.error.type").String())
-	}
-	return upstreamopenai.WSErrorHTTPStatusFromRaw(codeRaw, errTypeRaw)
+	return upstreamopenai.ClassifyStreamFailure(payload, upstreamopenai.ExtractOpenAISSEErrorMessage(payload)).Status
 }
 
 // handleOpenAIWSTerminalTransientFailure returns terminal identity and applied
@@ -190,65 +155,35 @@ func (s *OpenAIWebSocketExecutor) handleOpenAIWSErrorEventTransientFailure(ctx c
 	return s.applyOpenAIWSEventErrorPolicy(ctx, provider, canonicalModel, status, headers, payload)
 }
 
-// markOpenAIWSClientVisibleFailure stores Ops error attributes for a delivered
-// error or response.failed event. Other labels leave observation unchanged.
-// Failed responses prefer response.error; if all three descriptive values are
-// empty they use the top-level error object, after which status follows the
-// selected prefix.
-//
-// An error frame can also supply a root status. Missing status falls back to
-// code and type classification, and missing descriptive fields receive
-// default diagnostic labels and a generic message. Calling this after the
-// execution path accepts client delivery prevents an internally recovered
-// provider error from becoming the session's visible Ops failure. The HTTP
-// bridge supplies its actual upstream response status, or zero on transport failure.
-func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload []byte, upstreamStatus int) {
-	eventType = strings.TrimSpace(eventType)
-	if eventType != "error" && eventType != "response.failed" {
+// observeFailover preserves a native failure that will not be delivered to
+// the client. The handshake status is not an HTTP status for this turn.
+func (p *wsPassthroughAdapter) observeFailover(status int, payload []byte) {
+	if p.request == nil || p.provider == nil {
 		return
 	}
-	prefix := "error"
-	if eventType == "response.failed" {
-		prefix = "response.error"
+	gatewayhttp.AppendOpsUpstreamError(p.request, ops.OpsUpstreamErrorEvent{
+		Platform: p.provider.Record.Platform, ProviderID: p.provider.Record.ID, ProviderName: p.provider.Record.Name,
+		Kind: "failover", RuleBody: payload, ClassifiedStatus: status,
+		EventStatus: upstreamopenai.ExplicitEventStatus(payload), Message: upstreamopenai.ExtractOpenAISSEErrorMessage(payload),
+	})
+}
+
+// clientFailureFrame projects only errors chosen for client delivery.
+func clientFailureFrame(c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) []byte {
+	if provider == nil {
+		return body
 	}
-	code := strings.TrimSpace(gjson.GetBytes(payload, prefix+".code").String())
-	errType := strings.TrimSpace(gjson.GetBytes(payload, prefix+".type").String())
-	message := strings.TrimSpace(gjson.GetBytes(payload, prefix+".message").String())
-	// Some failed frames place diagnostics in the standalone error object; use
-	// that object only when the nested descriptive fields supply no identity.
-	if eventType == "response.failed" && code == "" && errType == "" && message == "" {
-		prefix = "error"
-		code = strings.TrimSpace(gjson.GetBytes(payload, prefix+".code").String())
-		errType = strings.TrimSpace(gjson.GetBytes(payload, prefix+".type").String())
-		message = strings.TrimSpace(gjson.GetBytes(payload, prefix+".message").String())
-	}
-	status := int(gjson.GetBytes(payload, prefix+".status_code").Int())
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, prefix+".status").Int())
-	}
-	if status == 0 && eventType == "error" {
-		status = int(gjson.GetBytes(payload, "status").Int())
-	}
-	if status == 0 {
-		status = upstreamopenai.WSErrorHTTPStatusFromRaw(code, errType)
-	}
-	if errType == "" {
-		errType = "upstream_error"
-	}
-	if code == "" {
-		code = strings.ReplaceAll(eventType, ".", "_")
-	}
-	if message == "" {
-		message = "upstream websocket request failed"
-	}
-	failure := gatewayhttp.OpsStreamError{
-		ErrType: errType, Code: code, Message: message,
-		IntendedStatus: status, CountTowardsSLA: true,
-	}
-	if upstreamStatus > 0 {
-		failure.WireUpstreamStatus = &upstreamStatus
-	}
-	gatewayhttp.RecordOpsStreamError(c, failure)
+	return gatewayhttp.PrepareWebSocketFailure(c, provider.Record.Platform, provider.Record.ID, body)
+}
+
+// ClientFailure adapts a terminal event only after provider-side classification.
+func (p *wsPassthroughAdapter) ClientFailure(body []byte) []byte {
+	return clientFailureFrame(p.request, p.provider, body)
+}
+
+// markOpenAIWSClientVisibleFailure records a frame after a successful write.
+func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload []byte, upstreamStatus int) {
+	gatewayhttp.ObserveWebSocketDelivery(c, eventType, payload, upstreamStatus)
 }
 
 // handleOpenAIWSFailureProviderSideEffects applies health effects and reports
@@ -258,7 +193,7 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 // result to suppress a paired event's duplicate effect.
 func (s *OpenAIWebSocketExecutor) handleOpenAIWSFailureProviderSideEffects(ctx context.Context, provider *gatewayprovider.ExecutionProvider, canonicalModel string, headers http.Header, payload []byte) bool {
 	message := upstreamopenai.ExtractOpenAISSEErrorMessage(payload)
-	status := upstreamopenai.OpenAIStreamFailureStatus(payload, message)
+	status := upstreamopenai.ClassifyStreamFailure(payload, message).Status
 	switch status {
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
 		s.Output.TerminalProviderEffects(nil, provider, payload, message, headers, canonicalModel)

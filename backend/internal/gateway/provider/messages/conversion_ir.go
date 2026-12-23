@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
@@ -492,6 +493,7 @@ func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, messag
 		detail = logredact.TruncateUTF8(string(body), maxBytes)
 	}
 	a.c.Observe(conversation.Notice{
+		RuleBody:           body,
 		Platform:           a.provider.Record.Platform,
 		ProviderID:         a.provider.Record.ID,
 		ProviderName:       a.provider.Record.Name,
@@ -531,7 +533,7 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 // FailoverNotice records provider failover telemetry on the active HTTP
 // boundary before outer provider switching runs. Nil boundaries or providers
 // return immediately without recording diagnostic events.
-func (a *convertedAttempt) FailoverNotice(status int, message string) {
+func (a *convertedAttempt) FailoverNotice(status int, message string, body []byte) {
 	if a.c == nil || a.provider == nil {
 		return
 	}
@@ -540,6 +542,7 @@ func (a *convertedAttempt) FailoverNotice(status int, message string) {
 		reqID = a.response.Header.Get("x-request-id")
 	}
 	a.c.Observe(conversation.Notice{
+		RuleBody:           body,
 		Platform:           a.provider.Record.Platform,
 		ProviderID:         a.provider.Record.ID,
 		ProviderName:       a.provider.Record.Name,
@@ -557,10 +560,25 @@ func (a *convertedAttempt) FailoverError(status int, body []byte, retry bool) er
 		h = a.response.Header.Clone()
 	}
 	return &failover.UpstreamFailoverError{
-		ResponseHeaders: h, StatusCode: status,
+		Platform: a.provider.Record.Platform, ResponseHeaders: h, StatusCode: status,
 		ResponseBody:            body,
 		RetryableOnSameProvider: retry,
 	}
+}
+
+// WriteRejection records the source status before applying final presentation.
+func (a *convertedAttempt) WriteRejection(status int, body []byte, message string) {
+	out := errorpolicy.Response{Status: errorpolicy.GatewayStatus(status), Type: errorpolicy.ClientType(status), Message: message}
+	if a.c != nil && a.provider != nil {
+		platform := a.provider.Record.Platform
+		a.c.SetError(status, message, "")
+		a.c.Observe(conversation.Notice{RuleBody: body, Platform: platform, ProviderID: a.provider.Record.ID, ProviderName: a.provider.Record.Name, UpstreamStatusCode: status, Kind: "http_error", Message: message})
+		if rule := a.c.MatchRule(platform, status, body); rule != nil {
+			out = rule.Resolve(status, message, out)
+			a.c.ApplyRuleObservation(rule)
+		}
+	}
+	a.WriteClientError(out.Status, out.Type, out.Message)
 }
 
 // WriteClientError presents an unrecoverable HTTP error in a.source's client
@@ -703,7 +721,8 @@ func (a *convertedAttempt) classifyStreamFailure(
 	clientOutputStarted bool,
 ) anthropic.ConvertedFailure {
 	rawErrType := extractAnthropicErrorTypeBytes(payload)
-	semanticStatus := mapAnthropicStreamErrorStatus(rawErrType)
+	failure := errorpolicy.MessagesFailure(payload, rawErrType)
+	semanticStatus := failure.Status
 	cleanMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
 	if cleanMsg == "" {
 		cleanMsg = "Upstream stream error"
@@ -725,7 +744,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
 		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
-		a.FailoverNotice(semanticStatus, cleanMsg)
+		a.FailoverNotice(semanticStatus, cleanMsg, payload)
 		return anthropic.ConvertedFailure{
 			Failover: a.FailoverError(
 				semanticStatus,
@@ -742,6 +761,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 		}
 		a.c.SetError(semanticStatus, cleanMsg, "")
 		a.c.Observe(conversation.Notice{
+			RuleBody:           payload,
 			Platform:           a.provider.Record.Platform,
 			ProviderID:         a.provider.Record.ID,
 			ProviderName:       a.provider.Record.Name,
@@ -761,60 +781,19 @@ func (a *convertedAttempt) classifyStreamFailure(
 		}
 	}
 
-	outStatus := failover.MapStatus(semanticStatus)
-	outType := rawErrType
-	if outType == "" {
-		outType = "server_error"
-	}
+	kind, code := failure.ConvertedMessagesFields(rawErrType, errorpolicy.ClientType(semanticStatus))
+	out := errorpolicy.Response{Status: errorpolicy.GatewayStatus(semanticStatus), Type: kind, Message: cleanMsg}
 	if a.c != nil && a.provider != nil && len(payload) > 0 {
 		if rule := a.c.MatchRule(a.provider.Record.Platform, semanticStatus, payload); rule != nil {
-			if !rule.PassthroughCode && rule.ResponseCode != nil {
-				outStatus = *rule.ResponseCode
-			} else if rule.PassthroughCode {
-				outStatus = semanticStatus
-			}
-			if !rule.PassthroughBody && rule.CustomMessage != nil {
-				cleanMsg = *rule.CustomMessage
-			}
+			out = rule.Resolve(semanticStatus, cleanMsg, out)
 			a.c.ApplyRuleObservation(rule)
-			if a.c != nil {
-				a.c.Commit()
+			a.c.Commit()
+			if out.Status != semanticStatus {
+				code = out.Type
 			}
 		}
 	}
-
-	return anthropic.ConvertedFailure{
-		Status:  outStatus,
-		Type:    outType,
-		Code:    rawErrType,
-		Message: cleanMsg,
-	}
-}
-
-// mapAnthropicStreamErrorStatus maps an Anthropic SSE error.type identifier to
-// its corresponding HTTP status code for health and failover classification.
-// Unrecognized or blank error types default to HTTP 403 Forbidden.
-func mapAnthropicStreamErrorStatus(errType string) int {
-	switch strings.ToLower(strings.TrimSpace(errType)) {
-	case "overloaded_error":
-		return 529
-	case "rate_limit_error":
-		return http.StatusTooManyRequests
-	case "authentication_error":
-		return http.StatusUnauthorized
-	case "permission_error":
-		return http.StatusForbidden
-	case "invalid_request_error":
-		return http.StatusBadRequest
-	case "not_found_error":
-		return http.StatusNotFound
-	case "timeout_error", "gateway_timeout":
-		return http.StatusGatewayTimeout
-	case "api_error", "internal_server_error", "server_error":
-		return http.StatusInternalServerError
-	default:
-		return http.StatusForbidden
-	}
+	return anthropic.ConvertedFailure{Status: out.Status, Type: out.Type, Code: code, Message: out.Message}
 }
 
 // extractBedrockChunkEventTypeBytes extracts top-level "type" from decoded

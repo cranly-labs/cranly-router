@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -61,53 +62,56 @@ func (p *OpenAIResponseOutput) convertedStreamFailure(
 	message string,
 	clientOutputStarted, isBareErrorEvent bool,
 ) openai.ConvertedFailure {
-	policyStatus, decision := p.ApplyStreamFailurePolicy(
+	evidence, decision := p.ApplyStreamFailurePolicy(
 		c.Request.Context(), provider, upstreamModel, resp.Header, payloadBytes, message,
 	)
+	policyStatus := evidence.Status
 	policyGeneric := decision.ShouldReturnGenericError()
 	// Select the bare-error or response.failed failover predicate before combining
 	// it with provider error policy and downstream output state.
-	shouldFailoverSignal := openai.OpenAIStreamFailedEventShouldFailover(payloadBytes, message)
-	if isBareErrorEvent {
-		shouldFailoverSignal = openai.OpenAIStreamErrorEventShouldFailover(payloadBytes, message)
-	}
+	shouldFailoverSignal := evidence.ShouldFailover(isBareErrorEvent)
 	if !clientOutputStarted && decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, shouldFailoverSignal) {
 		failure := p.NewStreamPolicyFailureWithModel(
 			c, provider, false, requestID, resp.Header, payloadBytes, message,
-			&AppliedOpenAIResponseEffects{StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,
+			&AppliedOpenAIResponseEffects{Failure: evidence, StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,
 		)
 		return openai.ConvertedFailure{Failover: failure}
 	}
 
-	message = p.RecordStreamError(c, provider, false, requestID, "http_error", payloadBytes, message)
+	message = p.RecordStreamError(c, provider, false, requestID, "http_error", evidence)
 	defaultErrType := "upstream_error"
 	if source == protocol.ProtocolAnthropicMessages {
 		defaultErrType = "api_error"
 	}
-	errStatus, errType, errMsg := http.StatusBadGateway, defaultErrType, message
 	if policyGeneric {
-		errStatus, errMsg = http.StatusInternalServerError, "Upstream gateway error"
+		return openai.ConvertedFailure{Status: http.StatusInternalServerError, Type: defaultErrType, Message: "Upstream gateway error"}
 	}
-	errCode := strings.TrimSpace(upstream.ExtractErrorCode(payloadBytes))
 	platform := capability.PlatformOpenAI
 	if provider != nil {
 		platform = provider.Record.Platform
 	}
-	if status, ruleType, ruleMsg, matched := ApplyOpenAIStreamFailedErrorRule(
-		c, platform, payloadBytes, message,
-	); matched && !policyGeneric {
-		if ruleMsg == "" {
-			ruleMsg = errMsg
-		}
-		errStatus, errType, errMsg = status, ruleType, ruleMsg
+	out, _ := resolveConvertedFailure(c, platform, policyStatus, payloadBytes, message, defaultErrType)
+	code := strings.TrimSpace(upstream.ExtractErrorCode(payloadBytes))
+	if out.Status != policyStatus {
+		code = out.Type
+	}
+	return openai.ConvertedFailure{Status: out.Status, Type: out.Type, Code: code, Message: out.Message}
+}
+
+// resolveConvertedFailure consumes the exact status used for health policy.
+// Both streaming and buffered clients see the same final classification.
+func resolveConvertedFailure(c *gin.Context, platform string, status int, payload []byte, message, defaultType string) (errorpolicy.Response, bool) {
+	out := errorpolicy.Rejection(status)
+	if out.Status == http.StatusBadGateway {
+		out.Type = defaultType
+	}
+	out.Message = responseFailureMessage(status, message)
+	body := openAIStreamFailedEventPassthroughBody(payload, message)
+	st, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, status, body, out.Status, out.Type, out.Message)
+	if matched {
 		MarkResponseCommitted(c)
 	}
-	return openai.ConvertedFailure{
-		Status:  errStatus,
-		Type:    errType,
-		Code:    errCode,
-		Message: errMsg,
-	}
+	return errorpolicy.Response{Status: st, Type: kind, Message: msg}, matched
 }
 
 // ConvertedOptions binds client-protocol-aware reader, observation, failure,
@@ -276,7 +280,7 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 
 	if source == protocol.ProtocolAnthropicMessages {
 		opts.MissingTerminal = func(message string) error {
-			return p.NewStreamFailure(c, provider, false, requestID, nil, message)
+			return p.NewStreamPolicyFailure(c, provider, false, requestID, nil, nil, message)
 		}
 	}
 	if source == protocol.ProtocolOpenAIChatCompletions {

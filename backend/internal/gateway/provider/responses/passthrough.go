@@ -470,7 +470,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			bindResponseOnce(id)
 		}
 
-		if reqStream {
+		if reqStream && !upstream.JSONResponse(resp) {
 			result, handleErr := openai.ReadPassthroughStreaming(ctx, resp, upstream.NewOutputContext(p.Sink()), responseOpts, startTime, reqModel, upstreamPassthroughModel)
 			if handleErr != nil && !errors.Is(handleErr, wire.ErrGIFResultInvalid) {
 				// The installed Compact signal helper closes a rejected response when it
@@ -510,6 +510,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			imageFrameCount = result.ImageFrameCount
 			imageOutputSizes = result.ImageOutputSizes
 		} else {
+			responseOpts.NonStream.ClientStream = reqStream
 			result, handleErr := openai.ReadPassthroughNonStreaming(ctx, resp, p.Sink(), responseOpts, reqModel, upstreamPassthroughModel)
 			if handleErr != nil && !errors.Is(handleErr, wire.ErrGIFResultInvalid) {
 				// The installed Compact signal helper closes a rejected response when it
@@ -577,6 +578,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	// allowing completion to use media pricing for the returned generated-image
 	// count.
 	if imageCount > 0 {
+		forwardResult.ImageReceipt = true
 		forwardResult.ImageCount = imageCount
 		forwardResult.ImageFrameCount = imageFrameCount
 		forwardResult.ImageSize = imageSizeTier

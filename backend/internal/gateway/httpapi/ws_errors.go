@@ -16,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // ws_errors.go presents Responses WebSocket failures as error events or close
@@ -41,6 +40,8 @@ type ResponsesWSFailure struct {
 	Reason string
 	// ProviderAuth selects CredentialMessage and the retry close instruction;
 	// otherwise StatusCode selects the rate, service or authentication presentation.
+	ClientStatus      int    // intended logical result, independent of the handshake
+	ClientMessage     string // safe classification supplied by the provider
 	StatusCode        int    // observed upstream HTTP status
 	Platform          string // failed upstream platform for error-policy matching
 	ResponseBody      []byte // observed upstream response body for error-policy matching
@@ -73,6 +74,16 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 			message = failoverErr.CredentialMessage
 			closeStatus = coderws.StatusTryAgainLater
 		} else {
+			if errorpolicy.RequestRejection(failoverErr.StatusCode) || failoverErr.StatusCode == http.StatusNotFound {
+				out := errorpolicy.Rejection(failoverErr.StatusCode)
+				intendedStatus, errorType, message = out.Status, out.Type, out.Message
+				errorCode = out.Type
+			}
+			if errorpolicy.ValidStatus(failoverErr.ClientStatus) && failoverErr.ClientMessage != "" {
+				intendedStatus = failoverErr.ClientStatus
+				errorType = errorpolicy.ClientType(intendedStatus)
+				message = failoverErr.ClientMessage
+			}
 			switch failoverErr.StatusCode {
 			case http.StatusTooManyRequests:
 				intendedStatus = http.StatusTooManyRequests
@@ -89,19 +100,17 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 				message = "upstream websocket authentication failed"
 				closeStatus = coderws.StatusPolicyViolation
 			}
+			closeStatus = responsesWSCloseStatus(intendedStatus, closeStatus)
 			rules := failoverErr.Rules
 			if rules == nil {
 				rules = BoundErrorPassthroughService(c)
 			}
-			if resolvedStatus, resolvedType, resolvedMsg, rule, matched := rules.ResolveResponse(
-				failoverErr.Platform,
-				failoverErr.StatusCode,
-				failoverErr.ResponseBody,
-				intendedStatus,
-				errorType,
-				message,
-				upstream.ExtractErrorMessage,
-			); matched {
+			out, rule := selectFailure(c, rules, failoverErr.Platform, failoverErr.StatusCode, failoverErr.ResponseBody, errorpolicy.Response{Status: intendedStatus, Type: errorType, Message: message})
+			if rule != nil {
+				resolvedStatus, resolvedType, resolvedMsg := out.Status, out.Type, out.Message
+				if resolvedStatus != intendedStatus {
+					errorCode = resolvedType
+				}
 				intendedStatus = resolvedStatus
 				errorType = resolvedType
 				message = resolvedMsg

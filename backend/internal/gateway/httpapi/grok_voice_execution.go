@@ -76,6 +76,10 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 	if err != nil {
 		return nil, err
 	}
+	writeResource := baseEndpoint == "custom-voices" && method != http.MethodGet && method != http.MethodHead
+	if writeResource {
+		req = grok.ProtectResourceWrite(req)
+	}
 	proxyURL := ""
 	if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
 		proxyURL = provider.Record.Proxy.URL()
@@ -95,12 +99,14 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 		AfterExchange: func(elapsed time.Duration, err error) error {
 			// Ops stores whole milliseconds, discarding submillisecond exchange timing.
 			SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsed.Milliseconds())
-			if err != nil {
-				return s.Failure.Handle(ctx, c, provider, err, false)
-			}
-			return nil
+			return s.Failure.handleResourceExchange(ctx, c, provider, err, writeResource)
 		},
 		BeforeResponse: func(resp *http.Response) (bool, error) {
+			if writeResource {
+				if err := ambiguousWriteResponse(c, provider, resp.StatusCode); err != nil {
+					return true, err
+				}
+			}
 			if resp.StatusCode < 400 {
 				return false, nil
 			}
@@ -110,7 +116,11 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 			return true, err
 		},
 		ReadBody: func(reader io.Reader) ([]byte, error) {
-			return ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, OpenAIResponseTooLarge)
+			var receipt func([]byte) bool
+			if writeResource && method == http.MethodPost {
+				receipt = grok.HasVoiceReceipt
+			}
+			return s.readGrokResponse(ctx, c, provider, writeResource, reader, receipt)
 		},
 		CopyHeaders: func(dst, src http.Header) {
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)

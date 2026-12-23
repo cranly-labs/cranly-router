@@ -31,12 +31,7 @@ import (
 // also enforce request budgets and the prohibition on replay after actual
 // output begins.
 
-// These values identify proxy body-size failures and generic access-state
-// client text.
-const (
-	openAIRequestBodyTooLargeReason              = failover.GatewayFailureReason("openai_request_body_too_large")
-	openAIUpstreamAccessUnavailableClientMessage = "Upstream access is temporarily unavailable, please retry later"
-)
+const openAIRequestBodyTooLargeReason = failover.GatewayFailureReason("openai_request_body_too_large")
 
 // OpenAIFailoverPolicy combines shared response health with request retry
 // metadata selection.
@@ -169,8 +164,6 @@ func NewOpenAIUpstreamFailure(
 		failoverErr.Scope = failover.GatewayFailureScopeProvider
 		failoverErr.Reason = openAIRequestBodyTooLargeReason
 		failoverErr.NextProviderAction = failover.NextProviderRetry
-		failoverErr.ClientStatusCode = http.StatusRequestEntityTooLarge
-		failoverErr.ClientMessage = failover.OpenAIRequestBodyTooLargeClientMessage
 	}
 	// Structured access-state evidence attributes this failure to authentication
 	// availability, replacing capacity replay metadata with a provider-switch decision and generic client text.
@@ -181,13 +174,6 @@ func NewOpenAIUpstreamFailure(
 		failoverErr.Scope = failover.GatewayFailureScopeProvider
 		failoverErr.Reason = failover.OpenAIUpstreamAccessStateReason
 		failoverErr.NextProviderAction = failover.NextProviderRetry
-		failoverErr.ClientStatusCode = http.StatusBadGateway
-		failoverErr.ClientMessage = openAIUpstreamAccessUnavailableClientMessage
-	} else if requestScopedCapacity {
-		// Capacity supplies the final client explanation when access-state handling
-		// did not win, including a body-size match whose switching metadata stays set.
-		failoverErr.ClientStatusCode = http.StatusServiceUnavailable
-		failoverErr.ClientMessage = OpenAICapacityShedClientMessage(upstreamMsg, responseBody)
 	}
 	return failoverErr
 }
@@ -243,6 +229,9 @@ func (p OpenAIFailoverPolicy) NewProviderFailureWithClassificationHeaders(
 		upstreamMsg,
 		retryableOnSameProvider || oauth429Retry,
 	)
+	if provider != nil {
+		failoverErr.Platform = provider.Record.Platform
+	}
 	if shouldDisable {
 		failoverErr.ProviderBlocked = true
 		failoverErr.RetryableOnSameProvider = false
@@ -292,7 +281,8 @@ func OpenAICapacityShedClientMessage(upstreamMsg string, body []byte) string {
 // pool-mode semantic errors. Nil targets fail; capacity can retry outside pool
 // mode, while other failures require configured pool statuses or
 // transient-processing evidence.
-func OpenAIStreamFailureRetryable(provider *ExecutionProvider, payload []byte, message string) bool {
+func OpenAIStreamFailureRetryable(provider *ExecutionProvider, failure openai.StreamFailure) bool {
+	payload, message := failure.Payload, failure.Message
 	if provider == nil {
 		return false
 	}
@@ -304,7 +294,7 @@ func OpenAIStreamFailureRetryable(provider *ExecutionProvider, payload []byte, m
 	if !provider.View().IsPoolMode() {
 		return false
 	}
-	semanticStatus := openai.OpenAIStreamFailedEventSemanticStatus(payload, message)
+	semanticStatus := failure.Status
 	return provider.View().IsPoolModeRetryableStatus(semanticStatus) ||
 		openai.IsOpenAITransientProcessingError(http.StatusBadRequest, message, payload)
 }

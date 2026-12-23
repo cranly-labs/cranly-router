@@ -237,6 +237,7 @@ func (p *wsStreamAdapter) GenericError(status int) error {
 // body plus the supplied retry flag. Copying both mutable inputs lets entry
 // retain diagnostics after pooled frame storage or header views change.
 func (p *wsStreamAdapter) RawFailure(status int, headers map[string][]string, body []byte, retry bool) error {
+	p.observeFailover(status, body)
 	return &failover.UpstreamFailoverError{StatusCode: status, ResponseHeaders: upstream.CloneHeader(headers), ResponseBody: append([]byte(nil), body...), RetryableOnSameProvider: retry}
 }
 
@@ -245,6 +246,7 @@ func (p *wsStreamAdapter) RawFailure(status int, headers map[string][]string, bo
 // capacity and retry behavior; body ownership remains with the supplied
 // retained event bytes.
 func (p *wsStreamAdapter) Failure(status int, headers map[string][]string, body []byte, message string, retry bool) error {
+	p.observeFailover(status, body)
 	return gatewayprovider.NewOpenAIUpstreamFailure(status, headers, body, message, retry)
 }
 
@@ -291,12 +293,21 @@ func (p *wsStreamAdapter) CorrectTools(body []byte) ([]byte, bool) {
 // reports changed bytes. Provider policy has already run in the relay before
 // this presentation step, retaining its decision from the prior event.
 func (p *wsStreamAdapter) CapacityShed(body []byte) ([]byte, bool) {
-	return openai.SanitizeOpenAICapacityShedErrorCodeForClient(body)
+	if updated, changed := openai.SanitizeOpenAICapacityShedErrorCodeForClient(body); changed {
+		body = updated
+	}
+	return p.ClientFailure(body), true
 }
 
 // WriteClient synchronously sends this event through the bound downstream
 // frame writer.
-func (p *wsStreamAdapter) WriteClient(body []byte) error { return p.writeClient(body) }
+func (p *wsStreamAdapter) WriteClient(body []byte) error {
+	if err := p.writeClient(body); err != nil {
+		return err
+	}
+	markOpenAIWSClientVisibleFailure(p.request, p.EventType(body), body, 0)
+	return nil
+}
 
 // IsDisconnect recognizes downstream client transport errors for the pooled
 // drain path.

@@ -321,7 +321,7 @@ func TestOpenAIHTTPAccessStateBadRequestDoesNotDisableProvider(t *testing.T) {
 
 // TestOpenAIStreamEchoedAccessStateMessageDoesNotDisableOrFailover supplies
 // request-validation wording inside a failed Response. It checks no
-// access-state/failover classification, default terminal status and no
+// access-state/failover classification, request validation status and no
 // provider-error or block observation.
 func TestOpenAIStreamEchoedAccessStateMessageDoesNotDisableOrFailover(t *testing.T) {
 	repo := &openAIStream403ProviderRepo{}
@@ -333,7 +333,7 @@ func TestOpenAIStreamEchoedAccessStateMessageDoesNotDisableOrFailover(t *testing
 	require.False(t, openai.IsOpenAIUpstreamAccessStateError(message, payload))
 	require.False(t, openai.OpenAIStreamFailedEventShouldFailover(payload, message))
 	status, disabled := svc.Output.TerminalProviderEffects(nil, provider, payload, message, nil)
-	require.Equal(t, http.StatusBadGateway, status)
+	require.Equal(t, http.StatusBadRequest, status)
 	require.False(t, disabled)
 	require.Zero(t, repo.setErrorCalls)
 	require.False(t, wsFixtureProviderBlocked(svc, provider))
@@ -411,9 +411,9 @@ func TestOpenAICapacityFailoverCarriesSafeTerminalResponse(t *testing.T) {
 	err := gatewayprovider.NewOpenAIUpstreamFailure(http.StatusBadRequest, nil, body, message, false)
 
 	require.True(t, gatewayprovider.IsOpenAICapacityShed(err))
-	require.Equal(t, http.StatusServiceUnavailable, err.ClientStatusCode)
-	require.Equal(t, message, err.ClientMessage)
-	require.NotContains(t, err.ClientMessage, "server_is_overloaded")
+	require.Equal(t, http.StatusServiceUnavailable, FailurePresentation(err).Status)
+	require.Equal(t, message, FailurePresentation(err).Message)
+	require.NotContains(t, FailurePresentation(err).Message, "server_is_overloaded")
 }
 
 // TestOpenAIStreamSemanticStatusesPreservedAcrossTerminalShapes enumerates
@@ -435,7 +435,7 @@ func TestOpenAIStreamSemanticStatusesPreservedAcrossTerminalShapes(t *testing.T)
 		t.Run(tt.name, func(t *testing.T) {
 			payload := []byte(tt.body)
 			message := openai.ExtractOpenAISSEErrorMessage(payload)
-			require.Equal(t, tt.status, openai.OpenAIStreamFailureStatus(payload, message))
+			require.Equal(t, tt.status, openai.ClassifyStreamFailure(payload, message).Status)
 			require.Equal(t, tt.wantFailover, openai.OpenAIStreamErrorEventShouldFailover(payload, message))
 		})
 	}
@@ -488,7 +488,7 @@ func TestOpenAIStream403FailoverRequiresStructuredProviderCredentialSignal(t *te
 		t.Run(tt.name, func(t *testing.T) {
 			payload := []byte(tt.payload)
 			message := openai.ExtractOpenAISSEErrorMessage(payload)
-			require.Equal(t, http.StatusForbidden, openai.OpenAIStreamFailureStatus(payload, message))
+			require.Equal(t, http.StatusForbidden, openai.ClassifyStreamFailure(payload, message).Status)
 			require.Equal(t, tt.want, openai.OpenAIStreamFailedEventShouldFailover(payload, message))
 			require.Equal(t, tt.want, openai.OpenAIStreamErrorEventShouldFailover(payload, message))
 		})
@@ -593,13 +593,13 @@ func TestStreamFailedEventCapacityShedRetriesOnSameProvider(t *testing.T) {
 	for _, code := range []string{"server_is_overloaded", "slow_down"} {
 		payload := []byte(`{"type":"response.failed","response":{"error":{"code":"` + code + `"}}}`)
 		require.True(t, openai.IsOpenAIUpstreamCapacityShedEvent(payload), code)
-		require.True(t, gatewayprovider.OpenAIStreamFailureRetryable(nonPool, payload, "overloaded"), code)
+		require.True(t, gatewayprovider.OpenAIStreamFailureRetryable(nonPool, openai.ClassifyStreamFailure(payload, "overloaded")), code)
 	}
 
 	// Non-capacity failed events do not request same-provider retries outside pool mode.
 	other := []byte(`{"type":"response.failed","response":{"error":{"code":"server_error"}}}`)
 	require.False(t, openai.IsOpenAIUpstreamCapacityShedEvent(other))
-	require.False(t, gatewayprovider.OpenAIStreamFailureRetryable(nonPool, other, "boom"))
+	require.False(t, gatewayprovider.OpenAIStreamFailureRetryable(nonPool, openai.ClassifyStreamFailure(other, "boom")))
 }
 
 // TestOpenAIHTTPCapacityShedIsRequestScopedForOAuthProviders classifies
@@ -747,8 +747,7 @@ func TestApplyOpenAIStreamFailedErrorPassthroughRule_UsesProvidedPlatform(t *tes
 	status, _, _, matched := ApplyOpenAIStreamFailedErrorRule(
 		c,
 		capability.PlatformGrok,
-		payload,
-		"input exceeds the context window",
+		openai.ClassifyStreamFailure(payload, "input exceeds the context window"),
 	)
 
 	require.True(t, matched)
@@ -765,8 +764,7 @@ func TestNonStreamingTerminalFailureFailover_NilProviderProposesNothing(t *testi
 	payload := []byte(`{"type":"response.failed","error":{"message":"Selected model is at capacity. Please try a different model."}}`)
 
 	require.Nil(t, svc.nonStreamingTerminalFailure(
-		c, newNonStreamingSSEResponse(), nil, false, "response.failed", payload,
-		"Selected model is at capacity. Please try a different model."))
+		c, newNonStreamingSSEResponse(), nil, false, "response.failed", openai.ClassifyStreamFailure(payload, "Selected model is at capacity. Please try a different model."), ""))
 }
 
 // SetRateLimited counts provider-rate persistence and records its last reset

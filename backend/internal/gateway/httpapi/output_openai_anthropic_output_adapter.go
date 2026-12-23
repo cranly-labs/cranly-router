@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
@@ -203,7 +204,8 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 	}
 	rawErrType := extractAnthropicStreamErrorTypeBytes(payload)
-	semanticStatus := mapAnthropicStreamErrorStatusCode(rawErrType)
+	failure := errorpolicy.MessagesFailure(payload, rawErrType)
+	semanticStatus := failure.Status
 	cleanMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
 	if cleanMsg == "" {
 		cleanMsg = "Upstream stream error"
@@ -256,6 +258,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
 		if c != nil {
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           payload,
 				Platform:           platform,
 				ProviderID:         providerID,
 				ProviderName:       providerName,
@@ -280,6 +283,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 	if c != nil {
 		SetOpsUpstreamError(c, semanticStatus, cleanMsg, detail)
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           payload,
 			Platform:           platform,
 			ProviderID:         providerID,
 			ProviderName:       providerName,
@@ -300,18 +304,17 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 	}
 
-	outStatus := failover.MapStatus(semanticStatus)
-	outType := rawErrType
-	if outType == "" {
-		outType = defaultErrType
-	}
-	outCode := rawErrType
+	outStatus := errorpolicy.GatewayStatus(semanticStatus)
+	outType, outCode := failure.ConvertedMessagesFields(rawErrType, defaultErrType)
 	if c != nil && len(payload) > 0 {
 		if ruleStatus, ruleType, ruleMsg, matched := ApplyErrorPassthroughRule(
 			c, platform, semanticStatus, payload, outStatus, outType, cleanMsg,
 		); matched {
 			if ruleMsg != "" {
 				cleanMsg = ruleMsg
+			}
+			if ruleStatus != semanticStatus {
+				outCode = ruleType
 			}
 			outStatus = ruleStatus
 			outType = ruleType
@@ -324,32 +327,6 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		Type:    outType,
 		Code:    outCode,
 		Message: cleanMsg,
-	}
-}
-
-// mapAnthropicStreamErrorStatusCode maps an Anthropic SSE error.type string to
-// its semantic HTTP status code for health, failover, and client presentation.
-// Unknown or blank types default to HTTP 403 Forbidden, matching messages.
-func mapAnthropicStreamErrorStatusCode(errType string) int {
-	switch strings.ToLower(strings.TrimSpace(errType)) {
-	case "overloaded_error":
-		return 529
-	case "rate_limit_error":
-		return http.StatusTooManyRequests
-	case "authentication_error":
-		return http.StatusUnauthorized
-	case "permission_error":
-		return http.StatusForbidden
-	case "invalid_request_error":
-		return http.StatusBadRequest
-	case "not_found_error":
-		return http.StatusNotFound
-	case "timeout_error", "gateway_timeout":
-		return http.StatusGatewayTimeout
-	case "api_error", "internal_server_error", "server_error":
-		return http.StatusInternalServerError
-	default:
-		return http.StatusForbidden
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -31,6 +32,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -497,7 +499,7 @@ func buildOpenAIWSHTTPBridgeErrorEvent(statusCode int, message string) []byte {
 		"type":   "error",
 		"status": statusCode,
 		"error": map[string]any{
-			"type":    "upstream_error",
+			"type":    errorpolicy.ClientType(statusCode),
 			"message": message,
 		},
 	}
@@ -540,7 +542,12 @@ func buildOpenAIWSHTTPBridgeFailedEvent(responseID, model string, source []byte,
 	if message == "" {
 		message = "Upstream response failed"
 	}
+	// The synthetic response.failed must retain a status originally supplied
+	// at the event root, even if the broad type alone implies another code.
 	errorBody := map[string]any{"code": code, "message": message}
+	if explicit := upstreamopenai.ExplicitEventStatus(source); explicit != 0 {
+		errorBody["status_code"] = explicit
+	}
 	if errorType != "" {
 		errorBody["type"] = errorType
 	}
@@ -826,6 +833,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		// here so the accepted response's ordinal cannot inherit the rejected exchange's wait.
 		performance = timing.NewRequestPerformance(ctx, time.Now())
 		performance.ObserveRequestBody(upstreamReq)
+		gatewayhttp.BeginOpsTurnAttempt(c, ctx, provider.Record.ID)
 		resp, err = s.Requests.Transport.DoWithTLS(upstreamReq, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, routerMatch...))
 		if err != nil {
 			if turn == 1 {
@@ -847,6 +855,17 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
 		gatewayhttp.MarkOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil)
+		// Capture the rejected exchange before normalization can dispatch a
+		// second request. The public error, if any, is recorded on delivery.
+		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
+		if upstreamMsg == "" {
+			upstreamMsg = http.StatusText(resp.StatusCode)
+		}
+		gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			Platform: provider.Record.Platform, ProviderID: provider.Record.ID, ProviderName: provider.Record.Name,
+			UpstreamRequestID: resp.Header.Get("x-request-id"), UpstreamStatusCode: resp.StatusCode,
+			RuleBody: respBody, Kind: "http_error", Message: upstreamMsg,
+		}, telemetry.RequestAttemptFromResponse(resp))
 		if resp.StatusCode == http.StatusBadRequest &&
 			upstream.ExtractErrorCode(respBody) == gatewayhttp.OpenAIInvalidEncryptedContentReason {
 			s.Lineage.MarkPayload(
@@ -870,10 +889,6 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			continue
 		}
 
-		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-		if upstreamMsg == "" {
-			upstreamMsg = http.StatusText(resp.StatusCode)
-		}
 		requestScopedError := gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(provider, resp.StatusCode, upstreamMsg, respBody)
 		decision := providercore.UpstreamErrorDecision{Policy: providercore.ErrorPolicyNone}
 		defaultFailover := gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
@@ -903,7 +918,8 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
 			)
 		}
-		clientError := buildOpenAIWSHTTPBridgeErrorEvent(resp.StatusCode, upstreamMsg)
+		status, _, message, _ := gatewayhttp.ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, respBody, resp.StatusCode, errorpolicy.ClientType(resp.StatusCode), upstreamMsg)
+		clientError := buildOpenAIWSHTTPBridgeErrorEvent(status, message)
 		if writeErr := writeClientMessage(clientError); writeErr == nil {
 			markOpenAIWSClientVisibleFailure(c, "error", clientError, resp.StatusCode)
 		}
@@ -1017,6 +1033,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		if rewritten, changed := upstreamopenai.SanitizeOpenAICapacityShedErrorCodeForClient(clientMessage); changed {
 			clientMessage = rewritten
 		}
+		clientMessage = clientFailureFrame(c, provider, clientMessage)
 		messages := append(pendingClientMessages, clientMessage)
 		pendingClientMessages = nil
 		pendingClientMessageBytes = 0
@@ -1277,6 +1294,9 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			}
 		}
 		if !clientDisconnected && !suppressClientMessage {
+			if eventType == "error" || eventType == "response.failed" {
+				clientMessage = clientFailureFrame(c, provider, clientMessage)
+			}
 			stageBeforeSemanticOutput := turn == 1 && provider.Record.Platform == capability.PlatformOpenAI && !wroteDownstream
 			commitStagedMessages := !stageBeforeSemanticOutput ||
 				upstreamopenai.OpenAIStreamDataStartsClientOutput(string(clientMessage), eventType) || openai.IsWSTerminalEvent(eventType)
@@ -1330,7 +1350,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			}
 		}
 		if !clientDisconnected && !suppressClientMessage {
-			markOpenAIWSClientVisibleFailure(c, eventType, upstreamMessage, resp.StatusCode)
+			markOpenAIWSClientVisibleFailure(c, eventType, clientMessage, resp.StatusCode)
 		}
 
 		if upstreamEventErr != nil {

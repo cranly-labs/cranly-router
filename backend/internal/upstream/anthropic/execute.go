@@ -205,7 +205,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		}
 	}
 	output := upstream.NewOutputContext(sink)
-	if input.Stream {
+	if input.Stream && !upstream.JSONResponse(resp) {
 		if target.BeforeStream != nil {
 			target.BeforeStream()
 		}
@@ -229,6 +229,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 			result.ClientDisconnect = stream.ClientDisconnect
 		}
 	} else {
+		response.ClientStream = input.Stream
 		var usage *protocol.TokenUsage
 		if target.Passthrough {
 			usage, err = NonStreamResponsePassthrough(ctx, resp, output, response)

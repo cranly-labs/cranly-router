@@ -7,14 +7,17 @@ import (
 	"go.uber.org/zap"
 
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // errors.go renders one terminal response in the client protocol.
@@ -87,6 +90,14 @@ func (b *textSession) OtherFailure(err error) {
 	}
 	if b.localFailure(err) {
 		return
+	}
+	if event, ok := errors.AsType[*upstream.InBandError](err); ok && !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) {
+		fallback := errorpolicy.Rejection(event.Status)
+		gatewayhttp.AppendOpsUpstreamError(b.c, ops.OpsUpstreamErrorEvent{Platform: b.provider.Record.Platform, ProviderID: b.provider.Record.ID, ProviderName: b.provider.Record.Name, Kind: "protocol_error", UpstreamStatusCode: event.Status, EventStatus: protocol.ExplicitFailureStatus(event.Body), RuleBody: event.Body, Message: fallback.Message})
+		gatewayhttp.SetOpsUpstreamError(b.c, event.Status, fallback.Message, "")
+		status, kind, message, _ := gatewayhttp.ApplyErrorPassthroughRule(b.c, b.provider.Record.Platform, event.Status, event.Body, fallback.Status, fallback.Type, fallback.Message)
+		gatewayhttp.MarkResponseCommitted(b.c)
+		b.writeError(status, kind, "", message)
 	}
 	statusCode := 0
 	if v, ok := attemptsupport.GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
