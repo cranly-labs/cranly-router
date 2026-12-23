@@ -1027,6 +1027,10 @@ export default {
       uploadImage: 'Upload Image',
       remove: 'Remove',
       logoHint: 'PNG, JPG, or SVG. Max 300KB. Recommended: 80x80px square image.',
+      generateFavicon: 'Generate favicon',
+      faviconPending: 'Save settings to publish this favicon.',
+      faviconFailed:
+        'Could not generate the favicon. The site will keep using the logo. Try uploading a local image.',
       logoSizeError: 'Image size exceeds 300KB limit ({size}KB)',
       logoTypeError: 'Please select an image file',
       logoReadError: 'Failed to read the image file',
@@ -1249,6 +1253,9 @@ export default {
       customMethodUpstreamType: 'Upstream type',
       customMethodDisplayName: 'Display name',
       customMethodDisplayNamePlaceholder: 'e.g. Credit card',
+      stripeAutoCreateInvoice: 'Automatically generate invoices',
+      stripeAutoCreateInvoiceHint:
+        'Stripe creates an invoice after payment. Turn this off for all active Stripe instances to skip the billing form. Receipts remain available. Changes apply only to new orders.',
       stripeWebhookHint: 'Configure the following URL as a Webhook endpoint in Stripe Dashboard:',
       stripeWebhookApiVersionHint:
         'Set this Webhook endpoint API version to match the integrated Stripe SDK. Recommended: {version}. A mismatch can cause webhook parsing errors.',
