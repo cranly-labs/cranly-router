@@ -20,14 +20,14 @@
 
 ## 入口族与处理器
 
-`RegisterGatewayRoutes` 在面板 `/api/v1` 之外注册客户端协议入口：
+`app.bindGatewayEndpoints` 绑定处理函数。生产服务和协议实验室共用一份绑定，`RegisterGatewayRoutes` 在面板 `/api/v1` 之外注册协议入口与别名。
 
 | 入口族 | 主要用途 | 处理器分派 |
 | --- | --- | --- |
-| `/v1`，以及裸 `/models`、`/responses` 等兼容别名 | Anthropic Messages、OpenAI Responses/Chat/Embeddings、图片、视频、模型列表和用量 | 进入统一文本、媒体和模型入口，选号后按实际提供商执行 |
-| `/v1beta` | Gemini 原生模型、生成、流式生成和 token 统计 | 按 Google 方式认证后进入 `GeminiNativeHandler` 或 `ModelsHandler` |
+| `/v1`，以及裸 `/models`、`/responses` 等兼容别名 | Anthropic Messages、OpenAI Responses/Chat/Embeddings、图片、视频、模型列表和用量 | 分别绑定对话、计数、推理、生成、模型目录和用量。模型目录与用量走本地查询 |
+| `/v1beta` | Gemini 原生模型、生成、流式生成和 token 统计 | Google 认证后，生成与计数由 `conversation/httpapi` 分派，目录和详情由 `modeldisplay/httpapi` 读取 |
 | `/antigravity/v1`、`/antigravity/v1beta` | 限定 Antigravity 平台的 Claude 和 Gemini 专用入口 | 在上下文写入强制平台，再走通用 handler 和调度 |
-| `/backend-api/codex` | Codex/ChatGPT 风格的 Responses 与 Alpha Search | `TextHandler`、`ResponsesWSHandler` 和 `AuxiliaryHandler`，部分路径有专用认证与路由限制 |
+| `/backend-api/codex` | Codex/ChatGPT 风格的 Responses 与 Alpha Search | POST Responses 进入对话，GET 升级进入 `ws/httpapi`，Alpha 搜索进入 `inference/httpapi` |
 
 - `/v1/messages`、`/v1/responses` 和 `/v1/chat/completions` 共用文本提供商循环；HTTP 路由层不看分组平台，选号后按实际提供商所属平台执行单次调用。媒体与 WS 各自管理资源生命周期。
 - `/antigravity/*` 附加的强制平台过滤在分组回退后仍然生效。
@@ -91,10 +91,12 @@
 
 | 模块 | 职责边界 |
 | --- | --- |
-| `gateway/httpapi`、`gateway/ws` | HTTP/WS 协议适配、同步写入与 Flush、连接与 turn 生命周期 |
+| `gateway/httpapi` | 集中注册路由、公共准入、同步写入与 Flush、心跳和观测 |
+| `gateway/httpapi/exchange` | 使用单个已选目标构建上游请求，调用协议适配并交接响应和收据 |
+| `gateway/ws`、`gateway/ws/httpapi` | 核心分别管理连接租约、轮次和恢复，适配层负责升级、连接池、HTTP 桥接与关闭 |
 | `gateway/conversation`、`gateway/counting`、`gateway/execution` | 对话提供商切换循环、计数预检、请求准备与转换策略 |
 | `gateway/generation`、`gateway/image`、`gateway/video` | 生成的选择与恢复、图片收据、视频任务归属与完成认领 |
-| `gateway/audio`、`gateway/realtime`、`gateway/embedding`、`gateway/search` | 语音、实时会话、向量和搜索的资源管理和计量 |
+| `gateway/audio`、`gateway/realtime`、`gateway/inference`、`gateway/deepseektools/httpapi` | 语音、实时会话、向量、独立 Alpha 搜索与 DeepSeek 工具的资源管理和计量 |
 | `gateway/requeststate`、`gateway/modeltrace` | 报文副本、规范化结果、执行提示、路由状态与响应模型恢复链 |
 | `gateway/provider`、`upstream`、`protocol/{ir,codec,convert}` | 平台凭据与出站策略、上游单次交换、纯协议转换管线 |
 | `gateway/completion`、`gateway/searchtools`、`gateway/moderationflow` | 幂等完成结算、工具模拟与审核完成编排 |
@@ -183,7 +185,13 @@ client_model
 <a id="account_selection_and_failover"></a>
 ## 提供商选择与故障转移
 
-HTTP 文本生成统一由 `gateway/conversation` 逐次驱动 `httpapi/textattempt`。请求保留客户端协议、原始正文与已准入的分组路由。每轮按当前候选决定原生或转换路线，使用同一解析目标完成能力复核、查价、费用保护与转发。计数操作不提交生成用量。
+向量与独立 Alpha 搜索在 `inference/httpapi` 准入，再由 `inference.Run` 共享尝试循环。每次释放提供商槽后才报告调度结果，成功的同一份观测用于完成交接。向量请求每次从原始报文重写模型。Alpha 搜索要求分组，准入后只改写一次，保留会话哈希与单独的同号重选预算。重试次数为零时仍要在取得槽位后复核取消和截止时间。Web/X 搜索和工具模拟由 `searchtools` 处理。
+
+独立 Alpha 搜索在换号前按实际派发记录失败。原样交付和管理员规则改写的请求拒绝都不触发调度成功、冷却重置或计费。原生搜索与通过 Responses 执行的托管搜索共用这条规则。
+
+Messages 和 Responses 计数在 `counting/httpapi` 选择目标。Messages 采用只选不占槽的方式，禁止释放其他请求的共享会话。Responses 在带 `previous_response_id` 时校验续接能力，若选择器返回释放函数，在下一次重试前执行。计数只依赖 `TokenCounter` 的出站请求、输出与活动跟踪，不接收独立搜索的认证服务。
+
+HTTP 文本生成统一由 `gateway/conversation` 逐次驱动 `conversation/httpapi`。请求保留客户端协议、原始正文与已准入的分组路由。每轮按当前候选决定原生或转换路线，使用同一解析目标完成能力复核、查价、费用保护与转发。计数操作不提交生成用量。
 
 选择输入包括分组、请求模型、分组映射结果、会话 hash、已失败提供商集合、端点能力和可选强制平台。先处理客户端限制等分组回退，再按最终分组的 `scheduler_type` 选择 `basic` 或 `advanced`；候选覆盖组内所有平台，组外不参与。
 
@@ -312,6 +320,7 @@ Gemini 优先使用显式 CLI 会话，再使用包含来源、系统提示和�
 - 计费桶与价卡继承：统一文本保留上游 usage 的 5 分钟和 1 小时缓存创建分桶及 Speed，缓存读取只扣一次；用户售价与提供商成本分算，价卡按"分组价 -> 共享价 -> 内置价"继承；记录平台取实际执行提供商。
 - 文本执行以完成资格区分未完成、部分完成与完成。用量是否有效、是否已有实际工作和是否允许重放分开判断。有效零用量不会独自关闭重试窗口。已确认的图片与模型估算的图片数量分别处理。无结果时不记录调度成功或重新绑定粘性。
 - 中断部分用量：Anthropic 网关、OpenAI 兼容 Messages/Responses/Chat 以及跨协议转换的 Gemini 请求在终止事件前中断时，只要随错返回部分结果，仍提交已观测 usage（原生 Gemini 流式报错与无结果尝试不记）；`UpstreamFailoverError` 不带部分结果，重试成功只计费一次。
+- Responses WS 的 HTTP 桥接和连接池在轮次中断时保留已观测的有效 token、成图或搜索收据。只对最终未重放的轮次提交一次用量，连接错误仍走失败处理。预热、缺少收据的失败和已由风险策略处理的中断不重复提交。
 - 转换流客户端断开排空：各上游族合并流式转换读取器在客户端写失败后停止下游输出，在有界读超时内继续消费上游流以采集末尾终态 token 用量。
 - OpenAI OAuth 图片中断：HTTP 成功后若上游 body 传输中断，仅在未写出实际图片内容前（JSON keepalive 空白不算）按 502 进入提供商策略和 failover；客户端取消、deadline、响应体超限及首字节后中断不换号。
 

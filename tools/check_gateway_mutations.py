@@ -40,14 +40,14 @@ CASES = (
         "TestOpsAttemptVisibilityBeforeHiddenTerminal",
     ),
     (
-        "gateway/httpapi/media_handler.go",
+        "gateway/generation/httpapi/handler.go",
         'h.GrokMedia(c, "videos_generations", "")',
         "",
         "app",
         "TestGatewayExecutionMatrix/grok_apikey__grok_videos_generations_video-generation_grok_videos_generations",
     ),
     (
-        "gateway/provider/text_ingress.go",
+        "gateway/provider/compat/text_ingress.go",
         "p.DispatchChat(ctx, protocol.ProtocolAnthropicMessages,",
         "p.DispatchChat(ctx, protocol.ProtocolOpenAIChatCompletions,",
         "app",
@@ -61,17 +61,17 @@ CASES = (
         "TestVideoOwnerCannotMigrate",
     ),
     (
-        "gateway/httpapi/grok_media_execution.go",
+        "gateway/httpapi/exchange/grok_media_execution.go",
         "observe(receipt)",
         "",
-        "gateway/httpapi",
+        "gateway/httpapi/exchange",
         "TestVideoCompletedBeforeDownloadFailure",
     ),
     (
-        "gateway/httpapi/mediaentry/bindings.go",
+        "gateway/generation/httpapi/grok_media.go",
         "result.ImageCount > 0 || result.VideoCount > 0",
         "result.ImageCount > 0",
-        "gateway/httpapi/mediaentry",
+        "gateway/generation/httpapi",
         "TestClaimedVideoSurvivesQueueOverflow",
     ),
     (

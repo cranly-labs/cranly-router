@@ -105,11 +105,12 @@ docker compose -f deploy/docker-compose.dev.yml up --build
 | `usage`、`audit`、`ops` | 用户、Key、团队用量 SQL 参与函数复用调用方连接（禁逐条查或分页后排序）；核心不依赖旧实体、Gin 或具体存储；`querycache` 与 `logevent` 按纯包约束；跨模块存储参与限定到文件与目标包 |
 | `upstream` | 具体平台互不导入，不接收旧 Provider、Gin 或完整 config；共享 Google 认证在 `upstream/internal/googleauth`，纯报文转换在 `protocol`，授权会话与凭据持久化在 `provider`，重试时机由 `gateway` 决策 |
 | `notification`、`site`、`moderation`、`search` | 邮件凭据归 `identity`，阈值归 `billing`，审核跨身份事务复用 SQL 连接，文件读取归 `site/filesystem`，搜索 HTTP 与 Redis 分离；适配层不复制核心状态或算法 |
-| `gateway` | `gateway/execution` 叶子包定义请求值与 `Execute`，禁反导根执行器、`text` 或适配层；提供商循环、同提供商恢复与协议转换各保唯一实现；执行适配层仅负责单步调用与数据整理 |
+| `gateway` | `gateway/execution` 值契约定义尝试结果与收据，禁反导根执行器、`text` 或适配层；提供商循环、同提供商恢复与协议转换各保唯一实现；执行适配层仅负责单步调用与数据整理 |
 | `scheduler` | 评分、排序、会话与等待不依赖旧实体、Gin 或存储客户端；`scheduler/rediscache/codec` 维护缓存编解码格式，详见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md) |
 | `payment`、`promotion` | `payment` 根包不直接依赖 Ent、config 或 Wire；计费核心依赖与套餐、身份 HTTP 适配权限按来源角色分开声明 |
 | 纯规则包 | `pricing`、`capability`、`clientmeta` 等仅用白名单标准库（含 `crypto/sha256`、`encoding/binary`、`iter`），禁止文件或网络读取 |
-| `gateway/provider/transport` | 传输测试随本包运行，不继承旧 repository 测试许可 |
+| 网关业务 HTTP 适配 | `gateway/<业务>/httpapi` 按业务单独授予依赖。业务核心和其他处理器都不能反向导入，具体入口由 `app` 绑定到统一路由。公共读写、模型目录及管理入口禁止导入 `gateway/httpapi/exchange`。交换层可以调用共享交付能力 |
+| 网关执行包 | `gateway/provider` 各子包、公共 HTTP 与 `gateway/httpapi/exchange` 分别声明依赖。公共读写层不能导入协议执行器，公共读写与交换层都不能直接选号。传输测试许可只属于 `gateway/provider/transport` |
 
 ## 编码约定
 
@@ -242,7 +243,7 @@ make -C backend generate
 - E2E 与线上探针：`e2e` 标签测试（`backend/tests/integration`，`make test-e2e`）从环境变量读地址和凭据，未配置时仅验证编译。
 - 真实上游开关：调用线上供应商的测试默认跳过，分别由 `OPENAI_API_KEY`、`QODER_RUN_REAL_API_TESTS`、`QODER_RUN_LOCAL_AUTH_TESTS` 和 `TLSFINGERPRINT_NETWORK_TESTS` 开启。
 - 跨模块测试布局：`tests/integration/pricing_contract` 属无库单元测试；身份注册和创作台任务在 SQLite/miniredis 验规则，事务和并发走 PG/Redis 集成测试；`team/postgres` 同包验有序更新，sqlmock 须登记关闭预期。
-- 网关与用量夹具：网关协议测试复用 `gateway/httpapi`、`protocol/openai`、`gateway/testkit`、`protocol/testkit` 和 `protocol/testkit/mockupstream`；用量测试显式指定 Calendar 验证时区回退、夏令时和清理错误链。
+- 网关与用量夹具：网关协议测试复用 `gateway/httpapi/testkit`、`protocol/openai`、`gateway/testkit`、`protocol/testkit` 和 `protocol/testkit/mockupstream`；用量测试显式指定 Calendar 验证时区回退、夏令时和清理错误链。
 - 容器夹具生命周期：
   - `postgrescontainer.Suite`（identity、promotion）在测试进程内复用 PG 容器：模板库执行全量迁移后关闭连接，单测克隆独立库并用 `DROP DATABASE ... WITH (FORCE)` 清理（失败即单测失败），`TestMain` 回收容器；迁移、恢复与实例级测试使用独立容器。
   - `rediscontainer.Run` 启动独立容器并等待监听及启动日志，上限 1 分钟（覆盖库默认 10 秒以容纳 Docker 并发启动），支持调用方提前取消。
@@ -343,7 +344,7 @@ Q3、M1 与脚本化上游共用[严格请求规则](../../backend/internal/prot
 | `installer` | `make test-installer`，Linux 安装器依赖 Bash 4+ 和 `sha256sum` |
 
 - CI 缓存：`setup-go` 分 `lint`、`test`、`build` 三组（键含组名、`go.sum`、`.golangci-version` 与 SHA），`main` push 保存，`go-integration` 与 `protocol-lab` 复用 `test` 组；Node 缓存归 `setup-node`。
-- 协议实验室 CI：`protocol-lab.yml` 在 `protocol`、`gateway`、`upstream`、`app/*lab*` 或 `tools/clientlab` 改动的 PR、每晚定时和手动触发时运行：`pinned` 跑锁文件版本，`latest` 仅在定时与手动时跑最新或指定版本且不阻塞合并。
+- 协议实验室 CI：`protocol-lab.yml` 在 `protocol`、`gateway`、`upstream`、网关装配、`app/*lab*` 或 `tools/clientlab` 改动的 PR、每晚定时和手动触发时运行：`pinned` 跑锁文件版本，`latest` 仅在定时与手动时跑最新或指定版本且不阻塞合并。
 - 本地全量：`make verify` 串行跑 lint、plugin-proto-check、test-tools、test、test-integration、build、test-embed、test-scripts、test-installer（遇错即停；需 Docker、PG 18、`golangci-lint`、Python 3.10+，macOS 走容器）。
 
 常用局部验证命令：
