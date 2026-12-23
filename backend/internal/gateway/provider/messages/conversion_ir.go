@@ -21,7 +21,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -41,7 +43,7 @@ import (
 // conversion_ir.go executes IR-based OpenAI Responses, Chat Completions, and
 // Gemini GenerateContent conversion across Anthropic (OAuth, Setup Token, API
 // Key), Google Vertex service accounts, and AWS Bedrock. All five provider
-// variants share forward.AsConverted and the merged anthropic response
+// variants share conversation.AsConverted and the merged anthropic response
 // readers so request preparation, signature recovery, and leading-frame
 // failover staging behave identically across transports.
 //
@@ -71,7 +73,7 @@ type ConvertedHTTPBoundary interface {
 	WriteRawTerminalSSE(data []byte) bool
 }
 
-// convertedAttempt implements forward.ConvertedMessagesPorts for one Anthropic,
+// convertedAttempt implements conversation.NativeMessages for one Anthropic,
 // Vertex, or Bedrock cross-protocol conversion attempt.
 type convertedAttempt struct {
 	s              *Runtime                           // shared Messages forwarding runtime
@@ -167,7 +169,7 @@ func (r *bedrockEventStreamSSEReader) Close() error {
 // legacy fields return body unchanged with false, while malformed JSON returns
 // an error.
 func (*convertedAttempt) NormalizeResponses(body []byte) ([]byte, bool, error) {
-	return gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+	return compat.NormalizeOpenAIResponsesLegacyIngress(body)
 }
 
 // ResolveModel resolves Bedrock regional inference routes or standard Anthropic
@@ -214,8 +216,8 @@ func (a *convertedAttempt) ResolveDialect(ctx context.Context, mappedModel strin
 		base := res
 		a.provider.Capabilities = &base
 	}
-	adjusted := res.ForRequest(gatewayprovider.ModelRequestState(clientBody))
-	dialect := gatewayprovider.ConversionDialect(ctx, a.provider, adjusted, protocol.ProtocolAnthropicMessages)
+	adjusted := res.ForRequest(modelinput.ModelRequestState(clientBody))
+	dialect := modelinput.ConversionDialect(ctx, a.provider, adjusted, protocol.ProtocolAnthropicMessages)
 	return dialect, adjusted.Rules.SignatureMode == "passback", nil
 }
 
@@ -224,17 +226,17 @@ func (*convertedAttempt) ConversionRuntime() ir.Runtime {
 	return ir.DefaultRuntime()
 }
 
-// Effort extracts normalized OpenAI reasoning effort from client bytes.
-func (*convertedAttempt) Effort(body []byte, chat bool, models ...string) *string {
-	return conversation.ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+// ClientEffort extracts normalized OpenAI reasoning effort from client bytes.
+func (*convertedAttempt) ClientEffort(body []byte, chat bool, upstreamModel, originalModel string) *string {
+	return conversation.ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, upstreamModel, originalModel)
 }
 
 // ThinkingFallback derives display effort when thinking is enabled on model.
 func (a *convertedAttempt) ThinkingFallback(effort *string, body []byte, model string) *string {
 	if a != nil && a.provider != nil {
-		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(effort, body, a.provider.Capabilities, model)
+		return modelinput.ApplyThinkingEnabledFallbackWithResolution(effort, body, a.provider.Capabilities, model)
 	}
-	return gatewayprovider.ApplyThinkingEnabledFallback(effort, body, model)
+	return modelinput.ApplyThinkingEnabledFallback(effort, body, model)
 }
 
 // ModelNotice logs structured provider, logical model, mapped model, and client
@@ -270,8 +272,8 @@ func (a *convertedAttempt) CachePolicy(ctx context.Context, body []byte, model s
 		clientHadCache = a.state.ClientHadCacheControl
 		preserveMimic = a.state.MimicApplied
 	}
-	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-		Origin:                gatewayprovider.AnthropicCacheOriginConverted,
+	return modelinput.ApplyAnthropicCachePolicy(ctx, a.provider, body, modelinput.AnthropicCachePolicyOptions{
+		Origin:                modelinput.AnthropicCacheOriginConverted,
 		Models:                []string{model, a.originalModel},
 		ClientHadCacheControl: clientHadCache,
 		PreserveMimicBlocks:   preserveMimic,
@@ -323,7 +325,7 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 		if err != nil {
 			return nil, err
 		}
-		body, err = gatewayprovider.ApplyModelAttributeParameters(body, attributes)
+		body, err = modelinput.ApplyModelAttributeParameters(body, attributes)
 		if err != nil {
 			return nil, err
 		}
@@ -332,8 +334,8 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 		// when CachePolicy did not already run on this attempt, so Claude 4.5+
 		// routes retain 1h while older Bedrock models strip unsupported TTLs.
 		if a.state == nil || !a.state.CachePolicyApplied {
-			body = gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-				Origin:       gatewayprovider.AnthropicCacheOriginConverted,
+			body = modelinput.ApplyAnthropicCachePolicy(ctx, a.provider, body, modelinput.AnthropicCachePolicyOptions{
+				Origin:       modelinput.AnthropicCacheOriginConverted,
 				Models:       []string{model, a.originalModel},
 				Resolution:   &attributes,
 				EnforceLimit: true,
@@ -441,24 +443,16 @@ func (a *convertedAttempt) Send(ctx context.Context) (conversation.Response, err
 	return conversation.Response{
 		StatusCode: resp.StatusCode,
 		Close:      func() { _ = resp.Body.Close() },
-		RequestID:  resp.Header.Get("x-request-id"),
-		Headers:    resp.Header,
 	}, nil
 }
 
-// ReadErrorBody captures bounded diagnostic bytes from a.response, closes the
-// consumed network body, and installs a replayable reader. Downstream health
-// checks inspect the same captured slice even when reading reported an error.
-func (a *convertedAttempt) ReadErrorBody() ([]byte, error) {
-	body, err := a.s.readErrorBody(a.response)
+// ReadRejection keeps any partial diagnostics for policy and restores the
+// consumed body. Signature repair still requires one complete error object.
+func (a *convertedAttempt) ReadRejection() ([]byte, string) {
+	body, _ := a.s.readErrorBody(a.response)
 	_ = a.response.Body.Close()
 	a.response.Body = io.NopCloser(bytes.NewReader(body))
-	return body, err
-}
-
-// ErrorMessage extracts and query-sanitizes upstream error text from body.
-func (*convertedAttempt) ErrorMessage(body []byte) string {
-	return logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
+	return body, logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 }
 
 // IsSignatureError reports whether captured HTTP 400 bytes match standard
@@ -510,13 +504,13 @@ func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, messag
 // observation for HTTP >= 400 responses. Absent Health dependencies compute
 // Generic, Failover, and RetrySameProvider decisions without persistence writes.
 func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, model string) failover.ErrorDecision {
-	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
+	decision := providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(a.provider), status)
 	if a.s.dependencies.Health != nil {
 		var headers http.Header
 		if a.response != nil {
 			headers = a.response.Header
 		}
-		decision = gatewayprovider.ApplyExecutionHealth(
+		decision = gatewayhealth.ApplyExecutionHealth(
 			ctx,
 			a.s.dependencies.Health,
 			a.provider,
@@ -525,42 +519,34 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 	}
 	return failover.ErrorDecision{
 		Generic:           decision.ShouldReturnGenericError(),
-		Failover:          decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
-		RetrySameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
+		Failover:          decision.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
+		RetrySameProvider: decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), status),
 	}
 }
 
-// FailoverNotice records provider failover telemetry on the active HTTP
-// boundary before outer provider switching runs. Nil boundaries or providers
-// return immediately without recording diagnostic events.
-func (a *convertedAttempt) FailoverNotice(status int, message string, body []byte) {
-	if a.c == nil || a.provider == nil {
-		return
-	}
-	var reqID string
+// Failover records the source error exactly once before returning a switch
+// request. Streaming and buffered failures use the same evidence and budget.
+func (a *convertedAttempt) Failover(status int, message string, body []byte, retry bool) error {
+	var headers http.Header
 	if a.response != nil {
-		reqID = a.response.Header.Get("x-request-id")
+		headers = a.response.Header.Clone()
 	}
-	a.c.Observe(conversation.Notice{
-		RuleBody:           body,
-		Platform:           a.provider.Record.Platform,
-		ProviderID:         a.provider.Record.ID,
-		ProviderName:       a.provider.Record.Name,
-		UpstreamStatusCode: status,
-		UpstreamRequestID:  reqID,
-		Kind:               "failover",
-		Message:            message,
-	})
-}
-
-// FailoverError returns an UpstreamFailoverError for the outer provider loop.
-func (a *convertedAttempt) FailoverError(status int, body []byte, retry bool) error {
-	var h http.Header
-	if a.response != nil {
-		h = a.response.Header.Clone()
+	if a.c != nil {
+		a.c.Observe(conversation.Notice{
+			RuleBody:           body,
+			Platform:           a.provider.Record.Platform,
+			ProviderID:         a.provider.Record.ID,
+			ProviderName:       a.provider.Record.Name,
+			UpstreamStatusCode: status,
+			UpstreamRequestID:  headers.Get("x-request-id"),
+			Kind:               "failover",
+			Message:            message,
+		})
 	}
 	return &failover.UpstreamFailoverError{
-		Platform: a.provider.Record.Platform, ResponseHeaders: h, StatusCode: status,
+		Platform:                a.provider.Record.Platform,
+		ResponseHeaders:         headers,
+		StatusCode:              status,
 		ResponseBody:            body,
 		RetryableOnSameProvider: retry,
 	}
@@ -608,7 +594,7 @@ func (a *convertedAttempt) ReadConverted(
 	outCtx := upstream.NewDeferredOutputContext(a.c.Sink())
 	opts := a.convertedOutputOptions(originalModel, mappedModel)
 
-	result, err := gatewayprovider.ReadMessagesOutput(ctx, a.response, outCtx, exchange, opts, originalModel, mappedModel, reasoningEffort, startTime)
+	result, err := readConvertedOutput(ctx, a.response, outCtx, exchange, opts, originalModel, mappedModel, reasoningEffort, startTime)
 	if result != nil {
 		result.UpstreamResponseServiceTier = a.c.ServiceTier()
 	}
@@ -640,7 +626,7 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 			return a.s.options.StreamInterval
 		},
 		UpdateWindow: func(ctx context.Context, headers http.Header) {
-			gatewayprovider.ObserveExecutionSessionWindow(ctx, a.s.dependencies.Health, a.provider, headers)
+			gatewayhealth.ObserveExecutionSessionWindow(ctx, a.s.dependencies.Health, a.provider, headers)
 		},
 		CopyHeaders: func(dst, src http.Header) {
 			if a.c != nil && a.c.HasHeaderFilter() {
@@ -728,13 +714,13 @@ func (a *convertedAttempt) classifyStreamFailure(
 		cleanMsg = "Upstream stream error"
 	}
 
-	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus)
+	decision := providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus)
 	if !clientOutputStarted && a.s.dependencies.Health != nil {
 		var headers http.Header
 		if a.response != nil {
 			headers = a.response.Header
 		}
-		decision = gatewayprovider.ApplyExecutionHealth(
+		decision = gatewayhealth.ApplyExecutionHealth(
 			ctx,
 			a.s.dependencies.Health,
 			a.provider,
@@ -743,15 +729,9 @@ func (a *convertedAttempt) classifyStreamFailure(
 	}
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
-		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
-		a.FailoverNotice(semanticStatus, cleanMsg, payload)
-		return anthropic.ConvertedFailure{
-			Failover: a.FailoverError(
-				semanticStatus,
-				payload,
-				decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus),
-			),
-		}
+		decision.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
+		retry := decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus)
+		return anthropic.ConvertedFailure{Failover: a.Failover(semanticStatus, cleanMsg, payload, retry)}
 	}
 
 	if a.c != nil && a.provider != nil {

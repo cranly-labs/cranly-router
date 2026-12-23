@@ -8,8 +8,11 @@ import (
 	apikeyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
+	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
+	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	wshttp "github.com/TokenFlux/TokenRouter/internal/gateway/ws/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
@@ -109,20 +112,43 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 // provideGatewayRouteMount returns gateway registration with the assembled
 // protocol handlers and middleware. Responses WS and public usage method
 // callbacks are captured for direct dispatch on the Gin engine.
-func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
-	textHTTP *gatewayhttp.TextHandler,
-	eOpenAITokensHTTP *gatewayhttp.OpenAITokensHandler,
+func provideGatewayRouteMount(eCountTokensHTTP *countinghttp.CountTokensHandler,
+	textHTTP *conversationhttp.TextHandler,
+	eOpenAITokensHTTP *countinghttp.OpenAITokensHandler,
 	eResponsesWSHTTP *wshttp.ResponsesWSHandler,
-	eModelsHTTP *gatewayhttp.ModelsHandler,
-	eMediaHTTP *gatewayhttp.MediaHandler,
-	eAuxiliaryHTTP *gatewayhttp.AuxiliaryHandler,
-	eSearchHTTP *gatewayhttp.SearchHandler,
+	eModelsHTTP *modelhttp.Handler,
+	operations gatewayhttp.OperationRoutes,
 	ePublicUsage *usagehttp.PublicUsageHandler,
 	options gatewayhttp.RouteMiddleware,
 	rules *errorpolicy.ErrorPassthroughService,
 ) gatewayRouteMount {
 	return func(r *gin.Engine) {
-		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{Rules: rules, CountTokens: eCountTokensHTTP, Text: textHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage}, options)
+		endpoints := bindGatewayEndpoints(rules, eCountTokensHTTP, textHTTP, eOpenAITokensHTTP, eResponsesWSHTTP.ResponsesWebSocket, eModelsHTTP, operations, ePublicUsage.Usage)
+		gatewayhttp.RegisterGatewayRoutes(r, endpoints, options)
+	}
+}
+
+// bindGatewayEndpoints keeps the public route table independent of handler
+// types. Integration fixtures use these same method values and aliases.
+// @project-doc docs/architecture/backend_modules.md#gateway_collaboration
+func bindGatewayEndpoints(
+	rules *errorpolicy.ErrorPassthroughService,
+	counts *countinghttp.CountTokensHandler, textHTTP *conversationhttp.TextHandler, tokens *countinghttp.OpenAITokensHandler,
+	responsesWS gin.HandlerFunc, models *modelhttp.Handler, operations gatewayhttp.OperationRoutes, usage gin.HandlerFunc,
+) gatewayhttp.RouteEndpoints {
+	return gatewayhttp.RouteEndpoints{
+		Rules: rules, ResponsesWS: responsesWS, PublicUsage: usage,
+		Messages:               textHTTP.Messages,
+		ChatCompletions:        textHTTP.ChatCompletions,
+		Responses:              textHTTP.Responses,
+		GeminiV1BetaModels:     textHTTP.GeminiV1BetaModels,
+		CountTokens:            counts.CountTokens,
+		ResponsesInputTokens:   tokens.ResponsesInputTokens,
+		Models:                 models.Models,
+		GeminiV1BetaGetModel:   models.GeminiV1BetaGetModel,
+		GeminiV1BetaListModels: models.GeminiV1BetaListModels,
+		AntigravityModels:      models.AntigravityModels,
+		OperationRoutes:        operations,
 	}
 }
 

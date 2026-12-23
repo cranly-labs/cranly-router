@@ -12,6 +12,7 @@ import (
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -81,7 +82,7 @@ func openAIWSPayloadTransientStatus(payload []byte) int {
 		return 0
 	}
 	status := upstreamopenai.ExplicitEventStatus(payload)
-	if gatewayprovider.IsTransientProviderFailure(status, payload) {
+	if health.IsTransientProviderFailure(status, payload) {
 		return status
 	}
 	// An explicit nontransient status wins over textual server-error labels, so
@@ -186,6 +187,19 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 	gatewayhttp.ObserveWebSocketDelivery(c, eventType, payload, upstreamStatus)
 }
 
+// openAIWSProviderWideFailure identifies provider effects shared by a bare
+// error and a paired response.failed terminal.
+func openAIWSProviderWideFailure(status int, message string, payload []byte) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
+		return true
+	case http.StatusForbidden:
+		return upstreamopenai.OpenAIStream403ProviderFailure(payload, message)
+	default:
+		return false
+	}
+}
+
 // handleOpenAIWSFailureProviderSideEffects applies health effects and reports
 // whether a recognized provider failure was handled. Authentication, rate-
 // limit, overload, and structured provider 403 failures use terminal effects;
@@ -194,16 +208,12 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 func (s *OpenAIWebSocketExecutor) handleOpenAIWSFailureProviderSideEffects(ctx context.Context, provider *gatewayprovider.ExecutionProvider, canonicalModel string, headers http.Header, payload []byte) bool {
 	message := upstreamopenai.ExtractOpenAISSEErrorMessage(payload)
 	status := upstreamopenai.ClassifyStreamFailure(payload, message).Status
-	switch status {
-	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
+	if openAIWSProviderWideFailure(status, message, payload) {
 		s.Output.TerminalProviderEffects(nil, provider, payload, message, headers, canonicalModel)
 		return true
-	case http.StatusForbidden:
-		if !upstreamopenai.OpenAIStream403ProviderFailure(payload, message) {
-			return false
-		}
-		s.Output.TerminalProviderEffects(nil, provider, payload, message, headers, canonicalModel)
-		return true
+	}
+	if status == http.StatusForbidden {
+		return false
 	}
 	// Terminal-specific provider effects did not apply; classify a model-transient
 	// observation while preserving explicit nontransient statuses from the event.
@@ -211,7 +221,7 @@ func (s *OpenAIWebSocketExecutor) handleOpenAIWSFailureProviderSideEffects(ctx c
 	if status == 0 {
 		return false
 	}
-	gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, status, headers, payload, false, canonicalModel)
+	health.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, status, headers, payload, false, canonicalModel)
 	return true
 }
 
@@ -241,13 +251,13 @@ func (s *OpenAIWebSocketExecutor) applyOpenAIWSEventErrorPolicy(
 	headers http.Header,
 	payload []byte,
 ) providercore.UpstreamErrorDecision {
-	if statusCode == 0 || gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(provider, statusCode, upstream.ExtractErrorMessage(payload), payload) {
+	if statusCode == 0 || health.OpenAIWSHTTPBridgeRequestScopedError(provider, statusCode, upstream.ExtractErrorMessage(payload), payload) {
 		return providercore.UpstreamErrorDecision{Policy: providercore.ErrorPolicyNone}
 	}
 	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		return gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, headers, payload, "", canonicalModel)
+		return health.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, headers, payload, "", canonicalModel)
 	}
-	return gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, statusCode, headers, payload, false, canonicalModel)
+	return health.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, statusCode, headers, payload, false, canonicalModel)
 }
 
 // shouldFailoverOpenAIWSError reports the platform's default failover
@@ -259,10 +269,10 @@ func (s *OpenAIWebSocketExecutor) shouldFailoverOpenAIWSError(provider *gatewayp
 		return false
 	}
 	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		return gatewayprovider.ShouldFailoverGrokResponse(statusCode, payload)
+		return health.ShouldFailoverGrokResponse(statusCode, payload)
 	}
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(payload)))
-	return gatewayprovider.ShouldFailoverOpenAIResponse(statusCode, upstreamMsg, payload)
+	return health.ShouldFailoverOpenAIResponse(statusCode, upstreamMsg, payload)
 }
 
 // openAIWSGenericPolicyCloseError returns an internal-error close instruction
@@ -270,8 +280,8 @@ func (s *OpenAIWebSocketExecutor) shouldFailoverOpenAIWSError(provider *gatewayp
 // transport action; the entry or relay controller presents the generic reason
 // and closes the client when it receives this error.
 func openAIWSGenericPolicyCloseError(statusCode int) error {
-	return gatewayhttp.NewOpenAIWSClientCloseError(
-		coderws.StatusInternalError,
+	return ws.NewClientCloseError(
+		int(coderws.StatusInternalError),
 		"Upstream gateway error", ws.NewGenericPolicyError(statusCode),
 	)
 }
