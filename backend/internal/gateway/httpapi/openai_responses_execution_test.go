@@ -5245,7 +5245,11 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			} {
 				require.Empty(t, rec.Header().Values(key), "sensitive upstream header %s must be dropped", key)
 			}
-			require.Equal(t, "upstream_error", gjson.Get(rec.Body.String(), "error.type").String())
+			wantType := "upstream_error"
+			if tt.wantStatus == http.StatusBadRequest {
+				wantType = "invalid_request_error"
+			}
+			require.Equal(t, wantType, gjson.Get(rec.Body.String(), "error.type").String())
 			require.Equal(t, tt.wantMessage, gjson.Get(rec.Body.String(), "error.message").String())
 			require.False(t, gjson.Get(rec.Body.String(), "error.code").Exists())
 			require.False(t, gjson.Get(rec.Body.String(), "error.param").Exists())
@@ -5293,7 +5297,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_CompactErrorBeforeKeepaliveIsSin
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.True(t, gjson.Valid(rec.Body.String()))
-	require.Equal(t, "upstream_error", gjson.Get(rec.Body.String(), "error.type").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
 	require.NotContains(t, rec.Body.String(), "event:")
 	require.NotContains(t, rec.Body.String(), ": keepalive")
 	require.NotContains(t, rec.Body.String(), "secret-upstream.example")
@@ -6429,8 +6433,8 @@ func TestOpenAIRequestBodyLimitFailover_HTTP413SwitchesProvidersBeforeWrite(t *t
 			require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
 			require.Equal(t, failover.GatewayFailureReason("openai_request_body_too_large"), failoverErr.Reason)
 			require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
-			require.Equal(t, http.StatusRequestEntityTooLarge, failoverErr.ClientStatusCode)
-			require.Equal(t, "Request payload is too large", failoverErr.ClientMessage)
+			require.Equal(t, http.StatusRequestEntityTooLarge, FailurePresentation(failoverErr).Status)
+			require.Equal(t, "Request payload is too large", FailurePresentation(failoverErr).Message)
 			require.False(t, failoverErr.RetryableOnSameProvider, "a body limit requires another provider, not another attempt on the same provider")
 			require.False(t, c.Writer.Written(), "provider failover must happen before downstream output is committed")
 			require.Empty(t, rec.Body.String())

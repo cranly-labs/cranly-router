@@ -895,11 +895,23 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		EffortModel:            hooks.EffortModel,
 		ResolveFastModePolicy:  hooks.ResolveFastModePolicy,
 		ResolveRoutingModel:    hooks.ResolveRoutingModel,
-		TurnStarted:            hooks.TurnStarted,
-		BeforeTurn:             hooks.BeforeTurn,
-		BeforeRequest:          hooks.BeforeRequest,
-		OnUpstreamError:        hooks.OnUpstreamError,
-		AfterTurn:              hooks.AfterTurn,
+		TurnStarted: func(turn int, at time.Time) {
+			if hooks.TurnStarted != nil {
+				hooks.TurnStarted(turn, at)
+			}
+			turnCtx := ctx
+			if hooks.ContextForTurn != nil {
+				if child := hooks.ContextForTurn(turn); child != nil {
+					turnCtx = child
+				}
+			}
+			gatewayhttp.BeginOpsTurnRequest(t.root.c, turn, telemetry.RequestIDValue(turnCtx))
+			gatewayhttp.BeginOpsTurnAttempt(t.root.c, turnCtx, t.provider.Record.ID)
+		},
+		BeforeTurn:      hooks.BeforeTurn,
+		BeforeRequest:   hooks.BeforeRequest,
+		OnUpstreamError: hooks.OnUpstreamError,
+		AfterTurn:       hooks.AfterTurn,
 	}
 	return t.root.bindings.Relay(ctx, t.root.c, frames.Conn, t.provider, t.token, first, old)
 }
@@ -970,11 +982,12 @@ func FailoverPresentation(err *failover.UpstreamFailoverError) *gatewayhttp.Resp
 	if err == nil {
 		return nil
 	}
+	display := gatewayhttp.FailurePresentation(err)
 	return &gatewayhttp.ResponsesWSFailure{
-		Reason:            string(err.Reason),
-		StatusCode:        err.StatusCode,
+		Reason:     string(err.Reason),
+		StatusCode: err.StatusCode, ClientStatus: display.Status, ClientMessage: display.Message,
 		ProviderAuth:      err.Stage == failover.GatewayFailureStageProviderAuth,
-		CredentialMessage: failover.GrokCredentialUnavailableClientMessage,
+		CredentialMessage: display.Message,
 		Platform:          err.Platform,
 		ResponseBody:      err.ResponseBody,
 	}

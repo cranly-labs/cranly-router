@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
@@ -92,6 +93,7 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 	upstreamDetail := s.Options.ErrorDetail(body)
 	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
 		ProviderName:       provider.Record.Name,
@@ -115,44 +117,15 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 		retErr = fmt.Errorf("upstream error: %d message=%s", upstreamStatus, upstreamMsg)
 	}
 
-	if ptStatus, ptErrType, ptErrMsg, matched := ApplyErrorPassthroughRule(
-		c, provider.Record.Platform, upstreamStatus, body,
-		0, "", "",
-	); matched {
-		return ptStatus, ptErrType, ptErrMsg, retErr
+	out := errorpolicy.GoogleRejection(upstreamStatus, upstreamMsg, true, false)
+	if upstreamStatus != http.StatusRequestEntityTooLarge && (errorpolicy.RequestRejection(upstreamStatus) || upstreamStatus == 404) {
+		out.Message = errorpolicy.SafeMessage(antigravity.GetPassthroughOrDefault(upstreamMsg, out.Message))
+		if out.Message == "" {
+			out.Message = errorpolicy.Rejection(upstreamStatus).Message
+		}
 	}
-
-	var statusCode int
-	var errType, errMsg string
-
-	switch upstreamStatus {
-	case 400:
-		statusCode = http.StatusBadRequest
-		errType = "invalid_request_error"
-		errMsg = antigravity.GetPassthroughOrDefault(upstreamMsg, "Invalid request")
-	case 401:
-		statusCode = http.StatusBadGateway
-		errType = "authentication_error"
-		errMsg = "Upstream authentication failed"
-	case 403:
-		statusCode = http.StatusBadGateway
-		errType = "permission_error"
-		errMsg = "Upstream access forbidden"
-	case 429:
-		statusCode = http.StatusTooManyRequests
-		errType = "rate_limit_error"
-		errMsg = "Upstream rate limit exceeded"
-	case 529:
-		statusCode = http.StatusServiceUnavailable
-		errType = "overloaded_error"
-		errMsg = "Upstream service overloaded"
-	default:
-		statusCode = http.StatusBadGateway
-		errType = "upstream_error"
-		errMsg = "Upstream request failed"
-	}
-
-	return statusCode, errType, errMsg, retErr
+	out = resolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, out)
+	return out.Status, errorpolicy.MessagesType(out.Status, out.Type), out.Message, retErr
 }
 
 // GoogleError commits and writes Antigravity's native Google error envelope.
@@ -164,11 +137,11 @@ func (s *AntigravityOutput) GoogleError(status int, message string) error {
 	MarkResponseCommitted(c)
 	statusStr := "UNKNOWN"
 	switch status {
-	case 400:
+	case 400, 415, 422:
 		statusStr = "INVALID_ARGUMENT"
 	case 404:
 		statusStr = "NOT_FOUND"
-	case 429:
+	case 413, 429:
 		statusStr = "RESOURCE_EXHAUSTED"
 	case 500:
 		statusStr = "INTERNAL"
@@ -259,6 +232,7 @@ func (s *AntigravityOutput) resolveMappedCompatError(
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(body)))
 	SetOpsUpstreamError(c, upstreamStatus, message, s.Options.ErrorDetail(body))
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
 		ProviderName:       provider.Record.Name,
@@ -267,14 +241,18 @@ func (s *AntigravityOutput) resolveMappedCompatError(
 		Kind:               "http_error",
 		Message:            message,
 	})
-	mappedStatus := failover.MapStatus(upstreamStatus)
+	mappedStatus := errorpolicy.GatewayStatus(upstreamStatus)
 	clientMessage := antigravity.GetPassthroughOrDefault(message, "Upstream request failed")
-	return mappedStatus, "upstream_error", clientMessage, fmt.Errorf("upstream error: %d %s", upstreamStatus, message)
+	if upstreamStatus == http.StatusRequestEntityTooLarge {
+		clientMessage = errorpolicy.PayloadLimitMessage(message)
+	}
+	out := resolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, errorpolicy.Response{Status: mappedStatus, Type: errorpolicy.ClientType(mappedStatus), Message: clientMessage})
+	return out.Status, out.Type, out.Message, fmt.Errorf("upstream error: %d %s", upstreamStatus, message)
 }
 
 // MapAntigravityFailure records Antigravity upstream diagnostics and optional
 // error-body logs once on s.Context, evaluates administrator passthrough rules
-// on Messages routes, and resolves client status, type, code, message, and
+// for the selected client route, and resolves status, type, code, message, and
 // diagnostic error without writing HTTP output. Callers deliver the resolved
 // fields through WriteLocalTerminalError or uncommitted JSON writers.
 func (s *AntigravityOutput) MapAntigravityFailure(

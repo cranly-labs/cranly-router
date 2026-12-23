@@ -114,7 +114,7 @@ type ConvertedMessagesPorts interface {
 	Health(context.Context, int, []byte, string) failover.ErrorDecision
 	// FailoverNotice records provider failover telemetry before returning a
 	// recovery error to the outer provider selection loop.
-	FailoverNotice(int, string)
+	FailoverNotice(int, string, []byte)
 	// FailoverError constructs a gateway failover.UpstreamFailoverError carrying source
 	// status, captured error bytes, and same-provider retry eligibility. Outer
 	// attempt loops inspect this signal to select a replacement provider.
@@ -123,6 +123,8 @@ type ConvertedMessagesPorts interface {
 	// protocol, promoting to an untimed terminal SSE error when CommittedSSE is
 	// true. Uncommitted responses mark semantic commitment before writing JSON.
 	WriteClientError(int, string, string)
+	// WriteRejection presents the final HTTP error with the captured rule evidence.
+	WriteRejection(int, []byte, string)
 	// ReadConverted reads the accepted upstream response stream through the shared
 	// merged streaming or buffered converter and returns usage and model
 	// observations. Partial usage observations can accompany returned stream errors.

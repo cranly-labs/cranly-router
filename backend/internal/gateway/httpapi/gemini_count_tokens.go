@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
@@ -249,22 +250,6 @@ func forwardGeminiCountViaOpenAI(
 				logBody = auxiliary.Output.Options.LogUpstreamErrorBody
 				logMaxBytes = auxiliary.Output.Options.LogUpstreamErrorBodyMaxBytes
 			}
-			decision := gatewayadapter.ApplyOpenAIResponseHealth(ctx, health, target, resp.StatusCode, resp.Header, respBody, false, prepared.UpstreamModel)
-			if decision.ShouldReturnGenericError() {
-				WriteGoogleError(c, http.StatusInternalServerError, "Upstream gateway error")
-				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
-			}
-			defaultFailover := gatewayadapter.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
-			if decision.ShouldFailover(gatewayadapter.ExecutionErrorPolicy(target), resp.StatusCode, defaultFailover) {
-				return &failover.UpstreamFailoverError{
-					StatusCode:              resp.StatusCode,
-					Platform:                target.Record.Platform,
-					ResponseBody:            respBody,
-					ResponseHeaders:         resp.Header.Clone(),
-					RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayadapter.ExecutionErrorPolicy(target), resp.StatusCode),
-				}
-			}
-
 			upstreamDetail := ""
 			if logBody {
 				if logMaxBytes <= 0 {
@@ -275,6 +260,7 @@ func forwardGeminiCountViaOpenAI(
 			}
 			SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           respBody,
 				Platform:           target.Record.Platform,
 				ProviderID:         target.Record.ID,
 				ProviderName:       target.Record.Name,
@@ -285,6 +271,15 @@ func forwardGeminiCountViaOpenAI(
 				Detail:             upstreamDetail,
 			})
 
+			decision := gatewayadapter.ApplyOpenAIResponseHealth(ctx, health, target, resp.StatusCode, resp.Header, respBody, false, prepared.UpstreamModel)
+			if decision.ShouldReturnGenericError() {
+				WriteGoogleError(c, http.StatusInternalServerError, "Upstream gateway error")
+				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
+			}
+			if failure := (gatewayadapter.OpenAIFailoverPolicy{Health: health}).ResponseFailure(target, resp, respBody, upstreamMsg, decision); failure != nil {
+				return failure
+			}
+
 			errMsg := "Upstream request failed"
 			switch resp.StatusCode {
 			case http.StatusTooManyRequests:
@@ -292,7 +287,8 @@ func forwardGeminiCountViaOpenAI(
 			case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 529:
 				errMsg = "Upstream service temporarily unavailable"
 			}
-			WriteGoogleError(c, resp.StatusCode, errMsg)
+			out := resolveUpstreamResponse(c, target.Record.Platform, resp.StatusCode, respBody, errorpolicy.Response{Status: resp.StatusCode, Type: errorpolicy.ClientType(resp.StatusCode), Message: errMsg})
+			WriteGoogleError(c, out.Status, out.Message)
 			if upstreamMsg == "" {
 				return fmt.Errorf("input_tokens upstream error: %d", resp.StatusCode)
 			}

@@ -274,6 +274,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 					evBody := outcome.failover.ResponseBody
 					upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(evBody)))
 					c.Observe(ops.OpsUpstreamErrorEvent{
+						RuleBody:           evBody,
 						Platform:           provider.Record.Platform,
 						ProviderID:         provider.Record.ID,
 						ProviderName:       provider.Record.Name,
@@ -313,9 +314,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	}
 	if executeErr != nil {
 		executeErr = c.classifyDispatch(ctx, provider, executeErr)
-		executeErr = s.streamFailure(ctx, c, provider, result, executeErr, func(status int, body []byte) error {
-			return c.GeminiNativeUpstreamError(provider, &http.Response{StatusCode: status, Header: result.UpstreamHeaders}, body, result.RequestID, false)
-		})
+		executeErr = s.streamFailure(ctx, c, provider, result, executeErr)
 		if !result.HasUsage && !result.Served {
 			return nil, executeErr
 		}

@@ -531,9 +531,6 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 
 	if streamErr.Kind == "upstream_error" {
 		body := streamErr.Body
-		if len(body) == 0 {
-			body = marshalSyntheticGoogleErrorBytes(streamErr.Status, streamErr.Message)
-		}
 		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(body)))
 		if upstreamMsg == "" {
 			upstreamMsg = logredact.SanitizeUpstreamQueries(strings.TrimSpace(streamErr.Message))
@@ -555,6 +552,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 					targetProvider.Record.ID,
 				)
 				c.Observe(ops.OpsUpstreamErrorEvent{
+					RuleBody:           body,
 					Platform:           targetProvider.Record.Platform,
 					ProviderID:         targetProvider.Record.ID,
 					ProviderName:       targetProvider.Record.Name,
@@ -576,6 +574,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 
 			if s.shouldFailoverUpstreamError(streamErr.Status) {
 				event := ops.OpsUpstreamErrorEvent{
+					RuleBody:           body,
 					Platform:           targetProvider.Record.Platform,
 					ProviderID:         targetProvider.Record.ID,
 					ProviderName:       targetProvider.Record.Name,
@@ -861,6 +860,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 			targetProvider.Record.ID,
 		)
 		c.Observe(ops.OpsUpstreamErrorEvent{
+			RuleBody:           respBody,
 			Platform:           targetProvider.Record.Platform,
 			ProviderID:         targetProvider.Record.ID,
 			ProviderName:       targetProvider.Record.Name,
@@ -875,6 +875,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 
 	if s.shouldFailoverUpstreamError(resp.StatusCode) {
 		event := ops.OpsUpstreamErrorEvent{
+			RuleBody:           respBody,
 			Platform:           targetProvider.Record.Platform,
 			ProviderID:         targetProvider.Record.ID,
 			ProviderName:       targetProvider.Record.Name,
@@ -958,8 +959,6 @@ func antigravityCredentialRejectedError(resp *http.Response, body []byte) *failo
 		Scope:              failover.GatewayFailureScopeProvider,
 		Reason:             failover.AntigravityCredentialRejectedReason,
 		NextProviderAction: failover.NextProviderRetry,
-		ClientStatusCode:   http.StatusBadGateway,
-		ClientMessage:      failover.AntigravityCredentialRejectedClientMessage,
 	}
 }
 

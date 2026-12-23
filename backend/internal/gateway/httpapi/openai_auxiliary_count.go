@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -176,9 +177,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 				writeAnthropicCountTokensError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
 				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
 			}
-			if failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision); failure != nil {
-				return failure
-			}
+			failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
 			upstreamDetail := ""
 			if s.Output.Options.LogUpstreamErrorBody {
 				maxBytes := s.Output.Options.LogUpstreamErrorBodyMaxBytes
@@ -193,6 +192,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 			}
 			SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           respBody,
 				Platform:           provider.Record.Platform,
 				ProviderID:         provider.Record.ID,
 				ProviderName:       provider.Record.Name,
@@ -203,6 +203,9 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 				Detail:             upstreamDetail,
 			})
 
+			if failure != nil {
+				return failure
+			}
 			errMsg := "Upstream request failed"
 			switch resp.StatusCode {
 			case http.StatusTooManyRequests:
@@ -210,7 +213,8 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 			case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 529:
 				errMsg = "Upstream service temporarily unavailable"
 			}
-			writeAnthropicCountTokensError(c, resp.StatusCode, "upstream_error", errMsg)
+			out := resolveUpstreamResponse(c, provider.Record.Platform, resp.StatusCode, respBody, errorpolicy.Response{Status: resp.StatusCode, Type: errorpolicy.ClientType(resp.StatusCode), Message: errMsg})
+			writeAnthropicCountTokensError(c, out.Status, out.Type, out.Message)
 			if upstreamMsg == "" {
 				return fmt.Errorf("input_tokens upstream error: %d", resp.StatusCode)
 			}
@@ -257,13 +261,7 @@ func (s *OpenAIAuxiliary) buildInputTokensUpstreamRequest(
 // writeAnthropicCountTokensError writes the count failure using Anthropic error
 // framing.
 func writeAnthropicCountTokensError(c *gin.Context, status int, errType, message string) {
-	c.JSON(status, gin.H{
-		"type": "error",
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	})
+	WriteAnthropicError(c, status, errType, "", message)
 }
 
 // isOpenAIInputTokensUnsupported recognizes a 404 explicitly describing an
