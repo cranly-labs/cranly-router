@@ -939,6 +939,9 @@ export default {
       uploadImage: '上传图片',
       remove: '移除',
       logoHint: 'PNG、JPG 或 SVG 格式，最大 300KB。建议：80x80px 正方形图片。',
+      generateFavicon: '生成站点图标',
+      faviconPending: '图标已生成，保存设置后生效。',
+      faviconFailed: '站点图标生成失败，将继续使用原 Logo。请尝试上传本地图片。',
       logoSizeError: '图片大小超过 300KB 限制（{size}KB）',
       logoTypeError: '请选择图片文件',
       logoReadError: '读取图片文件失败',
@@ -1149,6 +1152,9 @@ export default {
       customMethodUpstreamType: '上游 type',
       customMethodDisplayName: '显示名称',
       customMethodDisplayNamePlaceholder: '如：信用卡',
+      stripeAutoCreateInvoice: '自动生成发票（Invoice）',
+      stripeAutoCreateInvoiceHint:
+        'Stripe 在付款成功后自动开票。所有启用的 Stripe 实例都关闭此项后，用户无需填写账单信息，仍可查看付款收据。仅影响新订单。',
       stripeWebhookHint: '请在 Stripe Dashboard 中将以下地址配置为 Webhook 端点：',
       stripeWebhookApiVersionHint:
         'Webhook 端点的 API 版本请与当前集成的 Stripe SDK 对齐，建议选择 {version}；版本不一致可能导致回调事件解析失败。',
