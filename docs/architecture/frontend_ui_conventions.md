@@ -41,9 +41,9 @@
 
 | 场景 | 档位 | 说明 |
 | --- | --- | --- |
-| 卡片与模块之间 | 16px（`gap-4` / `space-y-4`） | 独立大卡片、统计卡、图表卡、移动端数据卡之间，工具栏/控件组与卡片之间，移动端数据卡与分页器之间 |
+| 卡片与模块之间 | 16px（`gap-4` / `space-y-4`） | 独立大卡片、统计卡、图表卡、移动端数据卡之间，移动端数据卡与分页器之间 |
 | 工具栏与控件组内部 | 8px（`gap-2` / `space-y-2`） | 搜索、筛选、刷新、批量操作工具栏外层及左右分组；窄屏换行行距、共用组件和骨架一致 |
-| `TablePageLayout` 区间 | 组间 8px，末组到表格 16px | API 密钥页和 MCP 管理页的端点条例外，到上方工具栏和到表格均为 8px |
+| `TablePageLayout` 区间 | 8px（`gap-2`） | 操作区、筛选区与表格之间统一由布局容器留白；工具栏下的端点条沿用相同间距，不加负外边距 |
 | `RuleListEditor` 区间 | 卡片 16px，线形 8px | 标题操作区到卡片列表及卡片行之间 16px；线形行到标题操作区 8px |
 | 卡片内边距 | `p-6` / `p-4` | 独立卡片 `p-6`；嵌套面板、网格卡和统计卡 `p-4` |
 | 卡片标题行 | `.card-header`（`mx-6 border-b py-6`） | 自带左右缩进 24px 的内容分隔线（`border-black/6`、深色 `dark-700`），不到卡片边缘；卡片用更紧边距时在调用处覆盖 `mx-*` 与 `py-*`，同底色内嵌列表的 `divide-y` 容器同步加同档 `px-*` |
@@ -85,11 +85,11 @@
 - 操作配色与原生表单控件：主操作用 `.btn-primary`，普通编辑、查询和筛选用 `primary-*`；状态提示、业务分类和第三方品牌用各自配色。radio 与 range 全局 `accent-color` 用 `primary-600`。
 - 焦点指示：全站控件不画外圈光晕（`ring`），规则由 `focusIndication.spec.ts` 锁定。
   1. `.btn`、`Toggle` 与下拉触发器（`.input-trigger`）只在 `:focus-visible` 时显示 2px 实线 outline（offset 2px，浅色 `primary-600`、深色 `primary-500`，不参与过渡）。鼠标点击不出外环，按钮按下不缩放。悬停规则见[表面与配色](#dark_colors)。
-  2. 文本框（`.input`）用 `:focus-visible`，筛选框、验证码格和组合输入外壳（`.input-frame`）用 `:focus-within`。可编辑时悬停改变底色，聚焦后恢复原底色并加强边框，校验色优先。
+  2. 文本、数字、搜索、多行输入（`.input`）和组合输入外壳（`.input-frame`）仅在可编辑且未聚焦时悬停改变底色。聚焦后即使指针仍在框内也恢复静止底色和边框，只显示输入光标，不额外增加描边或阴影。校验状态不随焦点变化。
      - 组合输入只在外壳显示一圈边框。标签、可搜索的分组列表、协议地址前缀和支付回调路径与输入区共用该边框。
-     - 聚焦描边用浅色 `black/[0.22]`、深色 `dark-400/80`。模型标签和协议地址外壳保留默认的 `primary-900/10` 描边。
-  3. 下拉触发器、次级按钮和自定义中性控件用 `aria-expanded` 标识展开状态。展开时沿用输入焦点描边，鼠标移开后仍能识别。已生效的筛选保留高对比边框和数量角标。
-  4. 校验态用 `.input-error`（自带深色和聚焦变体），调用处不加 `focus:ring*` 或 offset 底色类。
+     - 模型标签和协议地址外壳保留默认的 `primary-900/10` 描边。
+  3. 下拉触发器、次级按钮和自定义中性控件用 `aria-expanded` 标识展开状态。展开时保持悬停底色 `bg-surface-hover`，鼠标移入面板后仍保留，不额外加深边框或增加阴影。已生效的筛选保留高对比边框和数量角标，与面板开合无关。
+  4. 校验态用 `.input-error`（自带深色变体），调用处不加 `focus:ring*` 或 offset 底色类。
 - 复选框：保持原生 `<input type="checkbox">`，由 `style.css` 统一样式（浅色填充 `primary-700`，深色填充 `primary-600`，白色勾选路径描边 1.75，`--motion-fast` 缩放透明过渡，半选显横线）；系统强制配色时回退浏览器原生外观。
 - 文本链接：跳转文字用 `.text-link`（常态浅下划线，悬停/聚焦或外层 `.text-link-area` 激活时过渡为品牌色下划线 `primary-600` / 深色 `primary-500`）；Markdown 容器用 `.text-link-content`。
 - 文字选中与拖拽：原生按钮、`role="button"` 与 `.btn` 禁止文字选中，按钮内图片禁止拖拽；正文、表格数据和输入内容允许选中复制。
@@ -125,7 +125,7 @@
 - 菜单项样式：常规项用 `.dropdown-item` / `.dropdown-item-sm`，多分组浮层用 `.dropdown p-0` + `.menu-section` + `.menu-item`（危险操作 `.menu-item-danger`）。菜单文字统一左对齐，尾部对勾显隐时保持文字起点不变。
 - 单选下拉态：`Select`、`FilterOptions`、`LocaleSwitcher` 等单选菜单常态无底色，选中项用 `font-medium text-primary-700 dark:text-primary-500` 配尾部对勾，悬停统一 `hover:bg-surface-hover`。
 - 下拉框键盘操作：`Select` 展开时按 Esc 只关闭当前菜单并将焦点还给触发按钮。菜单收起后再按 Esc 交由外层弹窗处理。
-- 顶栏导航按钮：`.header-nav-link` 在 `md` 起显文字（`font-medium` + `text-ink-ui` 浅 `#2D4F68`/深 `#DEE0E2`，激活变品牌色无底色），`md` 以下为 36px 图标；侧栏开关 `lg` 以下为 36px 方块，纯图标用 `.header-status-icon-button`。
+- 顶栏导航按钮：`.header-nav-link` 在 `md` 起显文字（`font-medium` + `text-ink-ui`，激活变品牌色无底色），`md` 以下为 36px 图标；侧栏开关 `lg` 以下为 36px 方块，纯图标用 `.header-status-icon-button`。
 - 信息提示浮层：深底提示（`HelpTooltip`、表格悬停明细等）统一用 `.tooltip-panel`（浅色 `gray-900` 白字；深色 `dark-900` 底、`dark-100` 字、`dark-600` 描边），内部分隔线用 `dark-600`。
 - 提示箭头：箭头用 `.tooltip-caret` 旋转方块，调用处补定位与朝外两边（向下 `border-b border-r`、向上 `border-l border-t`、向左 `border-b border-l`、向右 `border-r border-t`）。
 - 创作台画布浮层：工具条、设置、历史、输入与空画布胶囊用 `.canvas-island`（85% 白底或 `dark-900`、淡边、模糊与柔影）；32px 按钮用 `.canvas-tool-btn`/`-active`，分隔线 `.canvas-tool-divider`，展开菜单用实底 `.dropdown`。
@@ -153,11 +153,13 @@
 <a id="filter_panel"></a>
 ## 筛选面板
 
-列表工具栏的漏斗筛选统一使用 `FilterDropdown`，面板呈可折叠字段列表，单次点击即可切换条件。
+列表工具栏的筛选面板统一使用 `FilterDropdown`，面板呈可折叠字段列表，单次点击即可切换条件。
 
+- 筛选触发器：统一用 `btn btn-secondary btn-filter`（48×36px 胶囊）配 `listFilter` 图标（`md`、描边 2），与旁边的方形刷新等操作区分。筛选字段在面板内展开，工具栏保留关键词搜索。可监听 `open` 按需加载候选项。
 - 面板外壳：宽 `18rem`、`rounded-surface` 配 `p-1.5`，由 `getFloatingPanelPosition` 左对齐防溢出。激活态触发器显高对比中性描边与品牌色角标（`.filter-trigger-count`），底部含「重置筛选」，支持 `keep-mounted` 与 `trigger-class`。
 - 字段行（`FilterField`）：传 `label` 与 `icon`，标题行高 36px（悬停中性灰）。收起且有值时箭头左侧显示品牌色摘要，展开后隐藏。打开面板时有值字段自动展开，总数不超过 3 个时全展开，支持多字段同时展开。
 - 选项行（`FilterOptions`）：props/事件同 `Select`，行高 32px，`.check-mark` 与标题图标同列；选中项无浅蓝底块，用品牌文字（`font-medium text-primary-700 dark:text-primary-500`）配勾选标记，悬停中性灰（`hover:bg-surface-hover`）。
+- 分段标题（`kind: 'group'`）：只在该段有匹配行时显示，不计入选项数量、不参与键盘导航。
 - 选项图标：每行在勾选标记后保留 16px 图标或状态点。纯文字列表沿用字段图标。提供图标插槽或部分选项带图标、状态点时，缺图项统一显示 `questionCircle`，包括置顶值、临时搜索项和未匹配到品牌的选项。
 - 品牌图标：`icon` 插槽中平台用 `PlatformIcon` + `platformIconClass`，品牌/厂商/分组用 `ProviderIcon` 取 `display_brand`/`brand`，模型用 `ModelIcon`。后两者传 `hide-fallback`，缺图时由 `FilterOptions` 显示统一图标。
 - 单选语义：后端筛选均为单选，点另项替换、再点已选项取消。首项值为空或 `'all'` 作“全部”不渲染；具体默认值（如运维看板 `1h`）传 `empty-value`，取消选择回到默认值。
@@ -259,14 +261,14 @@
 | 反色浮层 | `--surface-inverse` | `bg-surface-inverse` | `#18181B` | `#0F0F10` | 深色提示与浮条：`.tooltip-panel`、`.tooltip-caret`、`SettingsSaveBar`、`.code-block` |
 | 表格选中行 | `--surface-selected` | `bg-surface-selected` | `#F5FBFF` | `#0E1F23` | `DataTable` 选中行及其固定列不透明底色，避免横向滚动时固定列透底 |
 
-文字色阶（Dual-Ink 语义分层）以 RGB 通道形式定义在 `style.css` 的 `:root` 与 `html.dark` 中，并由 `tailwind.config.js` 的 `colors.ink` 暴露。浅色模式将正文/数据（近黑）与导航/控件/辅助说明（冷岩蓝）分流，深色模式统一落在中性白灰阶：
+文字色阶以 RGB 通道形式定义在 `style.css` 的 `:root` 与 `html.dark` 中，并由 `tailwind.config.js` 的 `colors.ink` 暴露。两种主题都用中性灰阶区分正文、控件、说明和占位文字，常态导航与表单标签不使用品牌蓝：
 
 | 层级 | CSS 变量（`-rgb` / 实色） | Tailwind 工具类 | 浅色值 | 深色值 | 适用场景 |
 | --- | --- | --- | --- | --- | --- |
 | 1. 正文与数据 | `--ink-primary` | `text-ink` | `#18181B` | `#FAFAFA` | 页面/卡片/弹窗/分区标题（`h1–h4`）、指标数值、表格主数据（`td`）、输入框内已填文字 |
-| 2. 导航与控件 | `--ink-ui` | `text-ink-ui` | `#2D4F68` | `#DEE0E2` | 侧栏与顶栏导航、下拉与菜单项（`.menu-item`/`.dropdown-item`）、次级/幽灵按钮、表单字段标签（`.input-label`/`SettingRow`）、激活态中性页签 |
-| 3. 次要与辅助 | `--ink-secondary` | `text-ink-secondary` | `#426177` | `#A1A1AA` | 页面与表单说明、表头（`th`）、侧栏分组标题、非激活页签、次级行内操作文字、空态文案；浅色 `text-gray-500` 经 `:where(html:not(.dark)) .text-gray-500` 映射至 `var(--ink-secondary)` |
-| 4. 弱化与占位 | `--ink-muted` | `text-ink-muted` / `placeholder:text-ink-muted` | `#7A93A6` | `#8B8B94` | 全部输入框/选择器/搜索栏占位文字、`.kbd` 快捷键、`.menu-heading`、弱化辅助图标 |
+| 2. 导航与控件 | `--ink-ui` | `text-ink-ui` | `#3F3F46` | `#DEE0E2` | 侧栏与顶栏导航、下拉与菜单项（`.menu-item`/`.dropdown-item`）、次级/幽灵按钮、表单字段标签（`.input-label`/`SettingRow`）、激活态中性页签 |
+| 3. 次要与辅助 | `--ink-secondary` | `text-ink-secondary` | `#5B5B64` | `#A1A1AA` | 页面与表单说明、表头（`th`）、侧栏分组标题、非激活页签、次级行内操作文字、空态文案；浅色 `text-gray-500` 经 `:where(html:not(.dark)) .text-gray-500` 映射至 `var(--ink-secondary)` |
+| 4. 弱化与占位 | `--ink-muted` | `text-ink-muted` / `placeholder:text-ink-muted` | `#6F6F78` | `#8B8B94` | 全部输入框/选择器/搜索栏占位文字、`.kbd` 快捷键、`.menu-heading`、弱化辅助图标 |
 
 深色文字与中性色阶定义在 `tailwind.config.js` 的 `colors.dark`，深色边框定义在同文件的 `darkEdges`：
 
@@ -287,7 +289,7 @@
 
 | 边线档位 | 透明度 | 用途 |
 | --- | --- | --- |
-| `dark-400` | 18% | 激活边框，文本输入的焦点用法见[控件尺寸](#控件尺寸) |
+| `dark-400` | 18% | 激活边框，如已生效的筛选条件 |
 | `dark-500` | 8.5% | 较强边线、选中项细环 |
 | `dark-600` | 4.5% | 卡片、输入框、弹层默认边框 |
 | `dark-700` | 3.5% | 表格内分隔线、嵌套子卡细边线 |
@@ -316,7 +318,7 @@
 - 分布表悬停：模型、分组与端点分布表的名称与箭头固定用中性主色（`text-gray-900 dark:text-white`），可展开行通过整行悬停底色（`hover:bg-surface-hover`）提供交互反馈；关闭明细或分组 ID `<= 0` 的行无悬停底色。
 - 用户仪表盘趋势图（`UserDashboardUsageChart`）：纯折线无填充无辉光，单指标叠加 `colors.muted` 虚线上期对比线，本地插件绘制峰值环、均值虚线、标签胶囊和呼吸点，未结束时段画虚线。
 - 运维看板的切换、吞吐和错误趋势共用 `views/admin/ops/utils/opsTrend.ts`。各序列使用 1.5px 实线，不填充曲线下方区域，图例用同色短线。单点序列保留圆点。
-- 业务配色保留：`TeamMemberUsageCharts` 成员固定配色、`OpsSwitchRateTrendChart` 与 `DashboardView`（深色刻度 `#D4D4D8`、网格 `#27272A`）及 `DailyRevenueChart` 留在组件内。
+- 管理端用户趋势与运维切换率图的刻度和图例在浅色模式下使用 `useChartTheme` 的 `colors.text`，深色使用 `#D4D4D8`。`TeamMemberUsageCharts` 成员配色与 `DailyRevenueChart` 业务配色保留在组件内。
 - 数值格式：token 格式化用 `utils/format.ts` 的 `formatTokens`（两位小数千分位）和 `formatTokensK`（一位小数）；`ProviderTodayStatsCell` 保留 K1/M2 混合精度。
 
 <a id="loading_feedback"></a>

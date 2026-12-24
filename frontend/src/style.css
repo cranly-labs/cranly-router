@@ -110,14 +110,12 @@
     --surface-badge: rgb(var(--surface-badge-rgb));
     --surface-inverse: rgb(var(--surface-inverse-rgb));
     --surface-selected: rgb(var(--surface-selected-rgb));
-    /*
-     * Semantic ink tokens separate primary content text from chrome/control labels,
-     * secondary helpers, and muted placeholders across light and dark themes.
-     */
+    /* @project-doc docs/architecture/frontend_ui_conventions.md#dark_colors */
+    /* Neutral ink keeps labels and helper text distinct from blue action states. */
     --ink-primary-rgb: 24 24 27;
-    --ink-ui-rgb: 45 79 104;
-    --ink-secondary-rgb: 66 97 119;
-    --ink-muted-rgb: 122 147 166;
+    --ink-ui-rgb: 63 63 70;
+    --ink-secondary-rgb: 91 91 100;
+    --ink-muted-rgb: 111 111 120;
     --ink-primary: rgb(var(--ink-primary-rgb));
     --ink-ui: rgb(var(--ink-ui-rgb));
     --ink-secondary: rgb(var(--ink-secondary-rgb));
@@ -664,10 +662,13 @@
     @apply border text-ink-ui shadow-none;
   }
 
-  :is(.btn-secondary, .control-surface, .input-trigger):hover:not(
+  /*
+   * Open triggers retain their hover fill. Editable fields instead return
+   * to their resting appearance as soon as the caret enters the field.
+   */
+  :is(.btn-secondary, .control-surface, .input-trigger):is(:hover, [aria-expanded='true']):not(
       :disabled,
       [aria-disabled='true'],
-      [aria-expanded='true'],
       [aria-selected='true']
     ),
   .input:read-write:hover:not(:focus),
@@ -752,6 +753,11 @@
     @apply inline-flex h-9 w-9 items-center justify-center rounded-control p-0;
   }
 
+  /* Filter triggers stand apart from adjacent square toolbar actions. */
+  .btn-filter {
+    @apply w-12 rounded-full px-0;
+  }
+
   /*
    * Icon buttons use thirty-six-pixel regular and thirty-two-pixel compact sizes,
    * allowing toolbars and dense controls to select the corresponding shared
@@ -785,26 +791,9 @@
     @apply disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:opacity-60;
   }
 
-  /*
-   * Focus and open panels keep a distinct border after the pointer leaves.
-   * Low specificity lets validation and active-filter colors take precedence.
-   * Composite editors retain the border while focus moves between children.
-   */
-  .input:where(:focus-visible),
-  .input-trigger:where([aria-expanded='true']),
-  .btn-secondary:where([aria-expanded='true']),
-  .control-surface:where([aria-expanded='true']),
-  .input-frame:focus-within {
-    @apply border-black/[0.22] dark:border-dark-400/80;
-  }
-
-  /*
-   * Error borders repeat each dark variant because dark selectors outrank this rule
-   * and would otherwise replace the red border, whether or not the field is focused.
-   */
+  /* Validation colors are independent of pointer and keyboard focus. */
   .input-error {
     @apply border-red-500 dark:border-red-500;
-    @apply focus-visible:border-red-500 dark:focus-visible:border-red-500;
   }
 
   .input-label {
@@ -1839,8 +1828,7 @@
   }
 
   /*
-   * Legacy gray-500 helpers share the secondary slate-blue ink in light mode so
-   * existing helper copy matches semantic text-ink-secondary without drift.
+   * Legacy gray-500 helpers follow text-ink-secondary in light mode.
    * Wrapping html:not(.dark) in :where() keeps specificity at (0,1,0) so
    * hover:text-* and focus:text-* utilities continue to override it cleanly.
    */

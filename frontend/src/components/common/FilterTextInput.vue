@@ -11,7 +11,7 @@
       ref="inputRef"
       v-bind="$attrs"
       :value="modelValue"
-      type="text"
+      :type="type"
       class="input-frame"
       :class="[
         field ? 'filter-text-input-control' : 'input',
@@ -64,11 +64,13 @@ defineOptions({ inheritAttrs: false })
 withDefaults(
   defineProps<{
     modelValue: string // Current input text.
+    type?: 'text' | 'number' // Numeric filters still publish strings for the query.
     placeholder?: string // Empty input hint text.
     mono?: boolean // Monospace input text.
     leadingIcon?: IconName // Optional icon before the text.
   }>(),
   {
+    type: 'text',
     placeholder: '',
     mono: false,
     leadingIcon: undefined,
