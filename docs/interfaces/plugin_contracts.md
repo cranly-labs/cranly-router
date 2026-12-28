@@ -26,10 +26,14 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 - 贡献要求：至少包含后端或前端贡献之一。后端声明可执行文件、按顺序匹配的 HTTP 路由和定时任务；前端声明控制台组件或独立网页、访问级别及菜单。
 - 兼容性检查：同时核对 API 主版本、宿主版本上下界、已实现权限和平台包。`0.0.0-dev` 或非法宿主 SemVer 仅跳过宿主版本范围，权限与平台检查照常执行。只有无后端插件可以使用 `any` 包。
 
+每份声明的 `config.fields` 最多包含 128 个配置项，按所有分组合计。超过 50 项时，宿主和打包工具均须使用支持新上限的 SDK。
+
 配置字段支持 `string`、`textarea`、`number`、`integer`、`boolean`、`select` 和 `secret`：
 
 - 默认值：缺失值填入默认值；显式空字符串、`false` 和 `0` 不被默认值覆盖。`Normalize` 返回新的配置映射，不返回部分成功结果。
 - 密钥字段：`secret` 不允许声明默认值；宿主在规范化前合并未提交的旧密钥值，持久化时加密。
+- 展示分组：`config.groups[]` 按顺序声明 `key` 和本地化 `label`。分组键在分组列表内唯一，格式与字段键相同。标题每种语言最多 24 个 Unicode 字符，必须含英文。字段可用 `group` 引用已声明的分组键，未知引用校验失败。
+- 管理端按声明顺序为每个非空组渲染独立卡片，组内沿用字段顺序。混合声明时未指定分组的字段归到末尾的“其他设置”。无分组时保留原表单。分组仅影响展示，所有字段仍按全局唯一的字段键统一校验、提交与迁移。
 - 字段说明：可选 `description` 为本地化纯文本说明，每种语言最多 300 个 Unicode 字符，提供时须含英文回退。表单在字段名下纯文本显示，不属于管理员提交的配置值。旧版严格解析器会拒绝该字段，使用它的插件须提高 `minHostVersion` 并使用支持该字段的 SDK 打包工具。
 
 <a id="packages"></a>
@@ -87,6 +91,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 | `PUT /api/v1/admin/plugins/:id/pages` | 设置页面地址 `{page, path, keep_redirect}`，需要二次验证 |
 | `GET/PUT /api/v1/admin/plugins/:id/config` | 读写配置 `{values: {...}}` |
 | `/api/v1/admin/plugins/:id/limits` | 配置 `wallet`、`redeem`、`subscription`、`email` 额度分组 |
+| `GET/PUT /api/v1/admin/plugins/:id/storage` | 按插件 ID 读取用量与配额，或经二次验证更新键数量和容量上限 |
 | `GET /api/v1/admin/plugin-catalog`、`/:indexId/:pluginId`、`POST /refresh` | 读取来源限定的目录条目、全部保留版本及兼容性，或刷新所有启用来源 |
 | `GET/POST /api/v1/admin/plugin-indexes`、`PUT/DELETE /:id` | 列表、新增、修改和删除索引来源 |
 
@@ -104,6 +109,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 
 - 配置提交：普通字段按提交内容替换并补默认值；`secret` 省略保留、空字符串清除，GET 返回 `{set: boolean}`。停用安装可保存未填完整的必填项，启用前须通过完整校验。
 - 额度提交：未给出的字段取默认值，显式 `0` 禁止对应操作，拒绝 `null` 和未知字段。金额额度使用精确十进制 JSON 数字，浏览器可能输出的指数形式先无损归一化，仍限制最多 7 位整数和 8 位小数；能力 RPC 的金额字符串继续要求普通十进制形式。
+- 存储提交：`/storage` 独立保存，必须同时提交整数 `max_keys`（0 至 2,147,483,647）和 `max_bytes`（0 至 9,007,199,254,740,991）。返回两项上限和只读的 `used_keys`、`used_bytes`。任一上限为 0 将禁止新增键，不删除现有数据。开发目录和持久化安装使用同一套接口。
 - 校验与分离保存：文本长度按 Unicode 字符计数；RE2 pattern 在服务端执行，字段错误经 `metadata.fields` 定位；提交前校验整数安全范围与金额小数位。`/config` 与 `/limits` 为两个独立保存接口，不存在跨接口事务。
 
 <a id="http_contributions"></a>
@@ -213,7 +219,7 @@ SDK 的 `Serve` 负责握手、日志、请求转换、配置更新、panic 恢�
 - 版本控制（`if_version`）：`0` 为无条件；`-1` 要求键不存在或已过期（删除时可用于断言不存在）；正值要求未过期且版本匹配（删除时仍要求存在）；其他负值无效。条件不满足返回 `VERSION_CONFLICT`。删除不存在的键返回 `deleted=false`。每次成功写入递增物理行版本，物理删除后重建从 1 开始。
 - TTL 与自增：`ttl_seconds=0` 永不过期，正数为相对秒数（上限与 Go `time.Duration` 整秒范围一致），负数拒绝。自增从不存在或过期的 0 值开始，接受 `1.0`、`1e2` 等数学上为整数的 JSON 数值，拒绝小数及其他 JSON 类型；数值或版本超出 int64 时整次写入回滚。
 - 列表分页：`prefix` 为字面前缀（不解释 `%`、`_`）；`cursor` 为上一页最后 key 的排他游标，按字节排序；`limit` 非正取 100，超 500 取 500。每页 key 与紧凑 JSON value 总字节最多 8 MiB（为 16 MiB RPC 上限留元数据空间），可能在达到请求条数前结束。
-- 翻页与配额：仅存在下一页时返回 `next_cursor`，调用方须按游标继续读取，不能仅按返回条数判断结束。超过采样额度后新增逻辑键返回 `KV_QUOTA_EXCEEDED`，统计和过期清理见[KV 存储与维护](../architecture/plugin_system.md#kv_storage)。
+- 翻页与配额：仅存在下一页时返回 `next_cursor`，调用方须按游标继续读取，不能仅按返回条数判断结束。新增逻辑键超过配额时返回 `KV_QUOTA_EXCEEDED`，统计和过期清理见[KV 存储与维护](../architecture/plugin_system.md#kv_storage)。
 
 <a id="web_sdk"></a>
 ## Web SDK 与示例

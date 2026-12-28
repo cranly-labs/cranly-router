@@ -8,7 +8,6 @@ export default {
     title: 'Page paths',
     custom: 'Custom path',
     redirect: 'Keep redirects from old addresses',
-    hint: 'Leave blank to use the default. The host checks for conflicts with site and plugin paths before saving.',
     aliases: 'Retained redirects',
     conflict: 'Path {path} is reserved by {owner}',
     standalone: 'Standalone app',
@@ -115,6 +114,26 @@ export default {
     'Plugins are disabled by the server. Existing installations can still be inspected or uninstalled.',
   noConfiguration: 'This plugin has no configuration fields.',
   incompleteHint: 'Required fields may be left empty while this plugin is disabled.',
+  storage: {
+    title: 'Storage usage',
+    capacity: 'Storage space',
+    keys: 'Keys',
+    remaining: '{value} remaining',
+    used: '{value} used',
+    ceiling: 'Storage quota',
+    maxKeys: 'Key limit',
+    maxKeysHint:
+      'Each record uses one key. A user can have multiple records. Updating a record does not add a key.',
+    maxBytes: 'Capacity limit',
+    maxBytesHint:
+      'All users of this plugin share this space. Each record’s JSON value is limited to 64 KiB.',
+    unit: 'Capacity unit',
+    invalid: 'Enter a whole number from 0 to {max}.',
+    hint: 'Usage counts the bytes in keys and JSON text. Expired records count until cleanup.',
+    policy:
+      'Setting either limit to zero or reaching a limit blocks new keys. Existing live records can still be edited or deleted.',
+    blocked: 'These limits block new keys. Reducing a limit keeps existing records.',
+  },
   limitsTitle: 'Plugin usage limits',
   logsEmpty: 'No recent logs.',
   logsHint:
@@ -367,6 +386,7 @@ export default {
     tabs: {
       overview: 'Overview',
       config: 'Configuration',
+      storage: 'Storage',
       limits: 'Limits',
       logs: 'Logs',
       versions: 'Versions',
@@ -383,7 +403,6 @@ export default {
     otherSource:
       'This plugin is installed from another source. Enable "Force overwrite installation" in the install review to switch to this source.',
     configTitle: 'Plugin configuration',
-    configHint: 'Changes apply as soon as they are saved; the plugin does not restart.',
     noConfigurationHint: 'The publisher did not declare any settings for this plugin.',
     limitsHint:
       'Caps on what the plugin may do with funds and entitlements. Set a value to 0 to forbid that action.',

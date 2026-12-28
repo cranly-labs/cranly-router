@@ -17,6 +17,25 @@ SDK 处理握手、回调连接、panic 恢复和父进程观察。后台 gorout
 
 Config 提供 String、Float、Int、Bool、Secret 等读取器。secret 在宿主数据库中加密，Init 收到已解密配置；日志、响应和前端资源不得反射 secret。新增、删除或改变字段时，考虑上一版本配置的迁移及回滚。
 
+### 给后台配置分组
+
+在 `plugin.json` 的 `config` 中声明有序的 `groups`，再给字段设置 `group`。下面的示例会显示“基础设置”和“奖励”两张独立卡片。
+
+```json
+{
+  "groups": [
+    { "key": "general", "label": { "en": "General", "zh": "基础设置" } },
+    { "key": "rewards", "label": { "en": "Rewards", "zh": "奖励" } }
+  ],
+  "fields": [
+    { "key": "open", "group": "general", "type": "boolean", "label": { "en": "Open", "zh": "开放活动" } },
+    { "key": "amount", "group": "rewards", "type": "integer", "label": { "en": "Amount", "zh": "奖励数量" } }
+  ]
+}
+```
+
+各张卡片共享同一份草稿，一次保存全部修改。代码继续用 `cfg.Int("amount")` 读取奖励数量。调整分组时保留原字段键即可。旧版严格解析器会拒绝新增的声明属性，请使用支持分组的宿主与打包工具，并在发布时据实设置 `minHostVersion`。
+
 ## 宿主能力
 
 | 客户端 | 主要方法与边界 |
@@ -43,7 +62,7 @@ Config 提供 String、Float、Int、Bool、Secret 等读取器。secret 在宿�
 
 Put 默认无条件写；`IfAbsent()` 只创建不存在或已过期的逻辑键，`IfVersion(v)` 使用正版本 CAS。Delete 的 `ifVersion=0` 无条件，正数要求匹配。TTL 为零时不过期；过期键逻辑上不存在，清理前重建仍会延续物理版本号。
 
-JSON 值最多 64 KiB，key 最多 256 字节并满足字符约束。每插件软配额为 50000 个键、64 MiB；达到配额后已有有效键仍可修改。List 使用字面 prefix 和排他 cursor，不把百分号或下划线解释为模式。分页同时受条数和 8 MiB key/value 总字节预算限制，收到不足请求条数的一页时也要根据 next_cursor 判断是否继续。精确边界见[KV 契约](../../interfaces/plugin_contracts.md#kv_api)。
+JSON 值最多 64 KiB，key 最多 256 字节并满足字符约束。每个插件的存储上限由管理员在插件详情的「存储」页配置，默认 50 万个键、1 GiB。达到任一上限后，已有有效键仍可修改和删除。List 使用字面 prefix 和排他 cursor，不把百分号或下划线解释为模式。分页同时受条数和 8 MiB key/value 总字节预算限制，收到不足请求条数的一页时也要根据 next_cursor 判断是否继续。精确边界见[KV 契约](../../interfaces/plugin_contracts.md#kv_api)。
 
 代码回滚保留业务 KV 和资金台账。数据格式应向前兼容，或为新字段使用版本化记录；不要假设安装、升级或回滚会还原已经执行的外部效果。
 
