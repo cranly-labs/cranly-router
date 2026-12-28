@@ -41,6 +41,7 @@ export interface PluginManifest {
   icon?: string // Declared public SVG or PNG.
   homepage?: string // Optional publisher product homepage.
   permissions?: string[] // Requested host capability permissions.
+  unlimitedCreditByDefault?: boolean // Initial credit selection during new installation review.
   network?: string[] // Declared outbound hosts without enforcement.
   resources?: PluginResources // Advisory native memory allowance.
   config?: PluginConfiguration // Ordered editable configuration schema.
@@ -113,8 +114,18 @@ export interface PluginResources {
 
 /** PluginConfiguration retains the ordered fields accepted by an installed release. */
 export interface PluginConfiguration {
+  totals?: PluginConfigTotal[] // Integer sums checked before saving.
   groups?: PluginConfigGroup[] // Ordered presentation groups, independent of stored values.
   fields?: PluginField[] // Ordered editable configuration declarations.
+}
+
+/** PluginConfigTotal constrains a sum or a pairwise weighted sum of integer fields. */
+export interface PluginConfigTotal {
+  fields: string[] // Ordered integer keys with defaults.
+  weights?: string[] // Optional matching factors.
+  target: number // Exact integer target.
+  atMost?: boolean // Permit totals below the target.
+  message: LocalizedPluginText // Correction shown next to the first field.
 }
 
 /** PluginConfigGroup supplies a stable group identity and its translated title. */
