@@ -542,3 +542,76 @@ func TestProtocolLabGrokImageQuality(t *testing.T) {
 	require.Zero(t, calls.Load())
 	require.Empty(t, lab.UsageLogs())
 }
+
+// TestProtocolLabHostedImageInterrupted checks both retries independently
+// of the completion policy. A framed tool result makes generation irreversible,
+// even if the connection ends before any client-visible bytes.
+func TestProtocolLabHostedImageInterrupted(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, ending      string
+			late, interrupted bool
+		}{
+			{"unframed", "", false, true},
+			{"framed", "\n\n", false, true},
+			{"mixed_delimiter", "\n\r\n", false, true},
+			{"late_after_empty", "\n\n", true, false},
+			{"late_after_empty_cr", "\r", true, false},
+			{"late_then_interrupted", "\n\r\n", true, true},
+		} {
+			t.Run(fmt.Sprintf("stream=%t/%s", stream, tc.name), func(t *testing.T) {
+				var first, second atomic.Int32
+				primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					first.Add(1)
+					w.Header().Set("Content-Type", "text/event-stream")
+					if tc.interrupted {
+						w.Header().Set("Content-Length", "65536")
+					}
+					if tc.late {
+						_, _ = io.WriteString(w, "data: "+`{"type":"response.completed","response":{"output":[],"created_at":1750000000.25,"usage":{"input_tokens":2,"output_tokens":5}}}`+"\n\n")
+					}
+					_, _ = fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"image_generation_call","result":"%s"}}%s`, labImagePNG, tc.ending)
+				}))
+				defer primary.Close()
+				backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					second.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"data":[{"b64_json":"%s"}]}`, labImagePNG)
+				}))
+				defer backup.Close()
+				lab := newProtocolLabRouter(t, labOptions{MaxProviderSwitches: 2, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}, Providers: []labProvider{
+					{ID: 101, Priority: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, BaseURL: primary.URL, Model: "gpt-image-2", EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}},
+					{ID: 202, Priority: 2, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, BaseURL: backup.URL, Model: "gpt-image-2"},
+				}})
+				body := fmt.Sprintf(`{"model":"gpt-image-2","prompt":"draw","stream":%t}`, stream)
+				req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				lab.ServeHTTP(rec, req)
+				require.Positive(t, first.Load(), rec.Body.String())
+				if tc.ending != "" {
+					require.EqualValues(t, 1, first.Load())
+					require.Zero(t, second.Load())
+					if !tc.interrupted {
+						require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+						require.Contains(t, rec.Body.String(), labImagePNG)
+						require.Contains(t, rec.Body.String(), "1750000000")
+						require.Len(t, lab.UsageLogs(), 1)
+						require.Equal(t, 1, lab.UsageLogs()[0].ImageCount)
+						require.Equal(t, 5, lab.UsageLogs()[0].OutputTokens)
+						return
+					}
+					require.Empty(t, lab.UsageLogs())
+					require.NotContains(t, rec.Body.String(), labImagePNG)
+					require.Contains(t, rec.Body.String(), "error")
+				} else {
+					require.EqualValues(t, 1, second.Load(), rec.Body.String())
+					require.Contains(t, rec.Body.String(), labImagePNG)
+					require.Len(t, lab.UsageLogs(), 1)
+					require.Nil(t, lab.UsageLogs()[0].ProtocolConversion)
+				}
+			})
+		}
+	}
+}

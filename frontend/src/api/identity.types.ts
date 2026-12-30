@@ -42,8 +42,17 @@ export interface UserProfileSourceContext {
   provider_label?: string | null // Identity provider display label.
 }
 
-// User describes account access, billing state, and profile data returned to clients.
+// AdminAccess contains effective operations and the revision used for assignment edits.
+export interface AdminAccess {
+  version: number
+  role_ids: number[] // Assignable memberships, excluding the mandatory base role.
+  super_admin?: boolean
+  permissions: string[]
+}
+
+// User includes a management snapshot only when reading the current session.
 export interface User {
+  admin_access?: AdminAccess
   preferred_locale?: string | null // Preferred interface locale.
   id: number // Record numeric identifier.
   username: string // Account display username.
