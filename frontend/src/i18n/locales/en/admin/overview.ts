@@ -343,8 +343,8 @@ export default {
       "Are you sure you want to delete user '{email}'? This action cannot be undone.",
     searchPlaceholder: 'Search by ID, email, username, notes, or API key...',
     searchUsers: 'Search by ID, email, username, notes, or API key',
-    roleFilter: 'Role Filter',
-    allRoles: 'All Roles',
+    roleFilter: 'Role filter',
+    allRoles: 'All roles',
     allStatus: 'All Status',
     allGroups: 'All Groups',
     searchGroups: 'Search groups...',
@@ -567,8 +567,8 @@ export default {
     createdAt: 'Created',
     totalRecharged: 'Total Recharged',
     roles: {
-      admin: 'Admin',
-      user: 'User',
+      admin: 'Super administrator',
+      user: 'Regular user',
     },
     // Settings Dropdowns
     columnSettings: 'Column Settings',
@@ -639,7 +639,7 @@ export default {
     routingPolicy: {
       mapping: 'Model mapping',
       mappingHint:
-        'Group mapping runs before provider mapping. Exact names and trailing * wildcards are supported.',
+        'Group mapping runs before provider mapping. Sources ignore case and allow one * anywhere. Exact matches win, then more fixed characters, then a longer prefix.',
       addMapping: 'Add mapping',
       mappingEmpty: 'No model mappings configured',
       source: 'Source model',

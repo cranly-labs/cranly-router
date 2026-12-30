@@ -8,9 +8,14 @@
     <form v-if="user" id="edit-user-form" @submit.prevent="handleUpdateUser" class="space-y-5">
       <div>
         <label class="input-label">{{ t('admin.users.email') }}</label>
-        <input v-model="form.email" type="email" class="input" />
+        <input
+          v-model="form.email"
+          :disabled="!can('users.roles.update')"
+          type="email"
+          class="input"
+        />
       </div>
-      <div>
+      <div v-if="can('users.roles.update')">
         <label class="input-label">{{ t('admin.users.password') }}</label>
         <div class="flex gap-2">
           <div class="relative flex-1">
@@ -46,11 +51,7 @@
         <label class="input-label">{{ t('admin.users.username') }}</label>
         <input v-model="form.username" type="text" class="input" />
       </div>
-      <div>
-        <label class="input-label">{{ t('admin.users.form.roleLabel') }}</label>
-        <Select v-model="form.role" :options="roleOptions" />
-      </div>
-      <div>
+      <div v-if="can('users.notes.update')">
         <label class="input-label">{{ t('admin.users.notes') }}</label>
         <textarea v-model="form.notes" rows="3" class="input"></textarea>
       </div>
@@ -125,12 +126,13 @@
     </template>
   </BaseDialog>
 
-  <!-- The step-up dialog supplies TOTP verification when role promotion requires it before retrying the request. -->
+  <!-- The step-up dialog supplies TOTP verification when a profile request requires it. -->
   <TotpStepUpDialog :controller="stepUp" />
 </template>
 
 <script setup lang="ts">
-import { computed, ref, reactive, watch } from 'vue'
+import { useAdminPermission } from '@/composables/useAdminPermission'
+import { ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useClipboard } from '@/composables/useClipboard'
@@ -139,7 +141,6 @@ import { adminAPI } from '@/api/admin'
 import type { AdminUser, UpdateUserRequest } from '@/api/admin/users.types'
 import type { UserAttributeValuesMap } from '@/api/admin/userAttributes.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import Select from '@/components/common/Select.vue'
 import UserAttributeForm from '@/components/user/UserAttributeForm.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled } from '@/composables/useStepUp'
@@ -147,9 +148,8 @@ import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
 
 // UserEditModal.vue edits user identity, limits, recharge terms, password, and custom attributes. The
-// selected user seeds the draft, while a blank password means no password update and an
-// unchanged role is omitted from the user request. Role changes can require step-up
-// verification before persistence.
+// selected user seeds the draft, while a blank password means no password update.
+// Memberships are edited separately in the role assignment dialog.
 //
 // Saving first updates the user and then writes custom attributes when the draft
 // contains any entries. These requests are separate: an attribute failure can follow a
@@ -159,6 +159,9 @@ import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
 
 // props and emit connect the selected user and modal visibility with parent refresh and
 // close events after both save phases finish.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const props = defineProps<{
   show: boolean // Parent-controlled dialog visibility.
   // user supplies the selected account; null leaves identity-dependent operations waiting
@@ -171,19 +174,6 @@ const emit = defineEmits(['close', 'success'])
 const { t } = useI18n()
 const appStore = useAppStore()
 const { copyToClipboard } = useClipboard()
-
-// roleOptions supplies translated user and administrator choices, with the actual role
-// change submitted only when it differs from the selected user.
-const roleOptions = computed(() => [
-  {
-    value: 'user', // Stored option value.
-    label: t('admin.users.roles.user'), // Displayed option label.
-  },
-  {
-    value: 'admin', // Stored option value.
-    label: t('admin.users.roles.admin'), // Displayed option label.
-  },
-])
 
 // submitting tracks the ordered user and attribute save; passwordCopied separately
 // controls temporary clipboard feedback after a successful password copy.
@@ -198,7 +188,6 @@ const form = reactive({
   password: '',
   username: '', // User display name.
   notes: '', // Administrator account notes.
-  role: 'user' as AdminUser['role'], // Draft account role.
   concurrency: 1, // Concurrent request limit.
   rpm_limit: 0, // Requests per minute.
   api_key_limit: 100, // API-key creation limit.
@@ -218,7 +207,6 @@ watch(
         password: '', // Draft account password.
         username: u.username || '', // User display name.
         notes: u.notes || '', // Administrator account notes.
-        role: u.role || 'user', // Draft account role.
         concurrency: u.concurrency, // Concurrent request limit.
         rpm_limit: u.rpm_limit ?? 0, // Requests per minute.
         api_key_limit: u.api_key_limit ?? 100, // API-key creation limit.
@@ -253,13 +241,13 @@ const copyPassword = async () => {
     setTimeout(() => (passwordCopied.value = false), COPY_FEEDBACK_MS)
   }
 }
-// stepUp owns the sensitive-role verification flow used by handleUpdateUser before the
+// stepUp owns the sensitive profile verification flow used by handleUpdateUser before the
 // profile request can proceed with elevated verification.
 const stepUp = useStepUp()
 
 // handleUpdateUser validates email, concurrency, API-key limits, and optional recharge
 // terms before capturing the selected user ID. Changed recharge terms send a positive
-// number or null for clearing; unchanged terms are omitted. It sends changed role and
+// number or null for clearing; unchanged terms are omitted. It sends
 // nonblank password fields through step-up verification with the profile update.
 //
 // Custom attributes are written afterward when their draft map has entries, so failure
@@ -300,9 +288,9 @@ const handleUpdateUser = async () => {
   submitting.value = true
   try {
     const data: UpdateUserRequest = {
-      email: form.email, // User email address.
+      ...(can('users.roles.update') ? { email: form.email } : {}), // User email address.
       username: form.username, // User display name.
-      notes: form.notes, // Administrator account notes.
+      ...(can('users.notes.update') ? { notes: form.notes } : {}), // Administrator account notes.
       concurrency: form.concurrency, // Concurrent request limit.
       rpm_limit: form.rpm_limit, // Requests per minute.
       api_key_limit: form.api_key_limit, // API-key creation limit.
@@ -314,9 +302,6 @@ const handleUpdateUser = async () => {
       data.balance_recharge_multiplier = rechargeMultiplier
     }
 
-    // Include role only when it changes, since the backend treats role mutation as
-    // sensitive and ordinary profile edits should not request that operation.
-    if (form.role !== props.user.role) data.role = form.role
     if (form.password.trim()) data.password = form.password.trim()
 
     // Persist the profile through step-up verification before sending attributes; an
