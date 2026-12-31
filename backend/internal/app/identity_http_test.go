@@ -78,8 +78,8 @@ func TestIdentityHTTPSettingsWeChatCallbackUsesRequestOrigin(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &settingHandlerRepoStub{values: map[string]string{
-				"api_base_url": "https://models.example.com/v1",
-				"frontend_url": tc.stored,
+				"api_endpoints": `[{"id":"api","name":"API","endpoint":"https://models.example.com/v1","description":""}]`,
+				"frontend_url":  tc.stored,
 				identitycore.SettingKeyWeChatConnectEnabled:   "true",
 				identitycore.SettingKeyWeChatConnectAppID:     "app",
 				identitycore.SettingKeyWeChatConnectAppSecret: "secret",
@@ -387,7 +387,7 @@ func (s *userHandlerRepoStub) BatchAddConcurrency(context.Context, []int64, int)
 
 // BatchUpdateLimits reports zero affected users without applying the unused
 // patch.
-func (s *userHandlerRepoStub) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *userHandlerRepoStub) BatchUpdateLimits(context.Context, []int64, identitycore.UserLimitPatch) (int, error) {
 	return 0, nil
 }
 

@@ -93,6 +93,12 @@
 - 复选框：保持原生 `<input type="checkbox">`，由 `style.css` 统一样式（浅色填充 `primary-700`，深色填充 `primary-600`，白色勾选路径描边 1.75，`--motion-fast` 缩放透明过渡，半选显横线）；系统强制配色时回退浏览器原生外观。
 - 文本链接：跳转文字用 `.text-link`（常态浅下划线，悬停/聚焦或外层 `.text-link-area` 激活时过渡为品牌色下划线 `primary-600` / 深色 `primary-500`）；Markdown 容器用 `.text-link-content`。
 - 文字选中与拖拽：原生按钮、`role="button"` 与 `.btn` 禁止文字选中，按钮内图片禁止拖拽；正文、表格数据和输入内容允许选中复制。
+- 账户角色标签：个人资料与用户管理共用 `UserRoleBadge`，管理员用紫色、普通用户用灰色、自定义角色用品牌色，均带 1px 内描边。
+
+<a id="auto_refresh_indicator"></a>
+### 自动刷新指示
+
+工具栏启用自动刷新时，给自动刷新图标按钮加 `.btn-auto-refresh-active`。没有独立入口时，标在同一数据的刷新图标按钮上。右上角显示 6px 品牌蓝点，图标保持中性色。蓝点只表示自动刷新已启用，菜单开合、请求加载和倒计时各自独立。
 
 ### 选择框、分段切换与输入框图标
 
@@ -219,8 +225,8 @@
 - 面板与快捷键：`GlobalSearchPalette` 在 `App.vue` 挂载一次，状态在 `components/layout/search/globalSearchState.ts`。仅入口挂载且无其他弹窗时响应 `⌘K`/`Ctrl K` 与输入框外 `/`；顶边 `12vh`、最宽 `max-w-2xl`，手机全屏并用“取消”关闭。
 - 键盘导航：焦点留在输入框，`aria-activedescendant` 标示当前行。`↑`/`↓` 移动，回车打开，`⌘↵`/`Ctrl↵` 复制模型 ID 不关面板，`Tab`/`Shift+Tab` 切“全部/模型/页面/操作”，Esc 先清查询再关闭；输入法组词期间忽略。
 - 结果行与数据源：当前行同 `.menu-item` 悬停态，命中字符用链接品牌色加粗。模型来自模型广场接口经 `utils/marketplaceCatalog.ts` 合并报价，显图标、展示名、等宽 ID 与最低价（多分组加“低至”）。
-- 登录后的侧栏和搜索共用 `components/layout/navigationItems.ts`，按会话权限和功能开关过滤页面后移除空分组和空区域。创作台沿用个人页面的可见性规则，单独排在侧栏首位。管理区默认整体收起，个人分组常开；新手引导通过 `onboarding-reveal` 展开管理区后定位目标。折叠不影响全局搜索，分组名可检索，管理和个人同名页面用区域标签区分。
-- 访客仅可搜索模型广场、登录、注册和文档页面。操作含建 API 密钥、切主题/语言、复制 API 地址、退出；中英文别名在 `components/layout/search/searchCatalog.ts`。
+- 登录后的侧栏和搜索共用 `components/layout/navigationItems.ts`，按会话权限和功能开关过滤页面后移除空分组和空区域。创作台沿用个人页面的可见性规则，单独排在侧栏首位。个人分组常开，管理区紧随其后，默认收起。新手引导通过 `onboarding-reveal` 展开管理区后定位目标。侧栏排序和折叠不改变全局搜索的管理页优先顺序，分组名可检索，同名页面用区域标签区分。
+- 访客仅可搜索模型广场、登录、注册和文档页面。操作含建 API 密钥、切主题/语言、逐条[复制 API 端点](../interfaces/configuration.md#site_link_addresses)（按名称或地址搜索）、退出；中英文别名在 `components/layout/search/searchCatalog.ts`。
 - 空查询与跳转：空查询依次显最近访问（按账号本地最多 5 条）、推荐模型（`home_featured_models`）和常用页面；无结果提供“在模型广场中搜索”。选模型跳 `/models?q=<模型 ID>`（填搜索、清筛选、闪品牌色描边）；建密钥跳 `/keys?create=1`，弹窗后移参。
 
 <a id="settings_form"></a>
@@ -351,6 +357,10 @@
 
 数据尚未返回时，在内容位置渲染骨架，保留页头、筛选工具栏、卡片外框和已知文字（表头、移动卡字段名、设置页签），避免加载期间展示误导性的零值或“暂无数据”。通用骨架用 `Skeleton.vue` 与 `.skeleton`（减少动画关闭脉动），装饰块加 `aria-hidden`，容器标明加载标签与 `aria-busy`。
 
+骨架与实际内容保持相同的外部间距。当 `sr-only` 加载提示与骨架同级时，容器用 flex 或 grid 的 `gap-*`，避免 `space-y-*` 把读屏提示计为第一项，给首个可见元素额外添加上边距。
+
+列表骨架与数据行共用父容器的留白。使用 `ContentSkeleton` 时，默认列表首尾不加留白，独立卡片或通栏行通过 `list-class` 和 `row-class` 指定行间距、分隔线和行内边距。原生表格的 `TableSkeletonBody` 通过 `cell-class` 对齐数据单元格。
+
 | 组件 / 场景 | 加载策略 |
 | --- | --- |
 | 整页与通用组件 | `DashboardSkeleton`、`SettingsSkeleton`、`ModelMarketplaceSkeleton`、`ChartSkeleton`、`ContentSkeleton`、`DataTable` 骨架、`TableSkeletonBody`（保留实际表头并同步可见列数） |
@@ -428,6 +438,12 @@
 - 合法密度例外：`DataTable` 按列数自动调横向内边距（`px-2/3/4/6`）防宽表溢出；选择列 `.table-selection-cell` 用 `w-11 min-w-11 px-3 text-center` 配 `h-4 w-4` 复选框，外层通用单元格样式排除该列。
 - 固定列规则：启用左侧固定列时，选择列随滚动移出，首个数据列到达左缘后固定；右侧操作列按 `stickyActionsColumn` 固定，自定义 `select` 列放首位。
 - 列顺序调整：`DataTable` 经 `columnOrderStorageKey`（稳定独立、同组件多表含类型）开启手柄（`h-5 w-4`）拖拽与左右键调序，支持边缘自动滚动。选择与操作列固定，其余列顺序同步应用于表头、单元格、骨架和移动卡并存本地（隐藏列留位、新增列追加，存储不可用仍支持当页调序），手柄/排序/筛选事件互不干扰。
+
+<a id="table_selection"></a>
+### 列表批量选择
+
+- 管理列表通过 `DataTable` 的 `selectable`、稳定的行键和 `selectedKeys` 受控多选。桌面表头复选框仅反映和切换当前页，支持半选。窄屏复选框与卡片首个字段标签同行，加载时在同一位置显示骨架。
+- 选中记录后，在筛选工具栏下方显示 `TableSelectionBar`。已选数量包含其他页，本页全选追加可见记录，清除选择清空所有页。全选筛选结果由支持该能力的页面单独提供，批量操作按钮沿用各自权限和提交范围。
 
 <a id="typography"></a>
 ## 字体和字号

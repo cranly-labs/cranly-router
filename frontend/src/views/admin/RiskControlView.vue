@@ -11,8 +11,9 @@
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            class="btn btn-secondary shrink-0 btn-icon"
+            class="btn btn-secondary btn-icon btn-auto-refresh-active shrink-0"
             :disabled="loading || statusLoading"
+            :aria-description="t('admin.riskControl.autoRefresh')"
             :title="t('admin.riskControl.refreshStatus')"
             @click="loadStatus(false)"
           >
@@ -652,7 +653,7 @@
               <TableSkeletonBody
                 v-if="logsLoading && !logs.length"
                 :columns="10"
-                cell-class="px-5 py-3"
+                cell-class="px-5 py-4"
               />
               <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="logs.length === 0 && !recordsError">
@@ -833,7 +834,7 @@
               <TableSkeletonBody
                 v-if="logsLoading && !cyberWarnings.length"
                 :columns="8"
-                cell-class="px-5 py-3"
+                cell-class="px-5 py-4"
               />
               <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="cyberWarnings.length === 0 && !recordsError">
